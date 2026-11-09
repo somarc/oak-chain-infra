@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STOP_CLUSTER_SCRIPT="$SCRIPT_DIR/stop-cluster.sh"
 CONFIG_DIR="$SCRIPT_DIR/../config"
-BASE_CONFIGS=("$CONFIG_DIR/mock.env" "$CONFIG_DIR/ipfs.env")
+BASE_CONFIGS=("$CONFIG_DIR/mock.env")
 CLUSTER_A_CONFIG="${CLUSTER_A_CONFIG:-$CONFIG_DIR/3x3-cluster-a.env}"
 CLUSTER_B_CONFIG="${CLUSTER_B_CONFIG:-$CONFIG_DIR/3x3-cluster-b.env}"
 # start/stop/status-3x2.sh run these scripts with CLUSTER_C_CONFIG set but empty: no cluster C.

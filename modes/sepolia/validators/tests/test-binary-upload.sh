@@ -1,12 +1,13 @@
 #!/bin/bash
-# Test IPFS Binary Upload - Do It Live! 🎉
-# 
-# Purpose: Test IPFS DataStore by uploading a binary (image) via standard paid proposal
-# Features:
-# - Uploads binary file (do-it-live.jpeg)
-# - Verifies IPFS CID storage
-# - Checks binary retrieval
-# - Validates IPFS pinning
+# Binary upload gate (Sepolia) - Do It Live! 🎉
+#
+# Uploads a binary (do-it-live.jpeg) as the validator-hosted payload of a paid write proposal
+# (multipart), waits for the commit, checks the Oak node (jcr:data binary + jcr:blobId), and reads
+# the bytes back through GET /v1/binary/download-url/{blobId} (signed URL), comparing sha256.
+# The validator keeps binaries in its cloud blob store (AWS S3 / Cloudflare R2 / Azure Blob); this
+# test needs no blob credentials of its own. Without URL signing keys on the validator the bytes are
+# read from /api/blob instead, unless REQUIRE_SIGNED_URL=true. Checks shared with the mock test:
+# ../../../mock/validators/tests/lib/_binary_readback_lib.sh
 #
 # Chain-backed mode: the write must carry a REAL settlement. Nothing here is invented.
 #   PROPOSAL_ID           the 0x+64-hex id you passed to ValidatorPaymentV5.payWrite(proposalId, flags)
@@ -25,6 +26,8 @@ if [ -f "$SCRIPT_DIR/config.sh" ]; then
     # Optional local overrides for validator URL, wallets, and fixture paths.
     source "$SCRIPT_DIR/config.sh"
 fi
+# shellcheck source=../../../mock/validators/tests/lib/_binary_readback_lib.sh
+source "$SCRIPT_DIR/../../../mock/validators/tests/lib/_binary_readback_lib.sh"
 
 # Colors for output
 RED='\033[0;31m'
@@ -46,6 +49,7 @@ TX_HASH="${TX_HASH:-}"
 OAK_TEST_PRIVATE_KEY="${OAK_TEST_PRIVATE_KEY:-}"
 OAK_CHAIN_CLI="${OAK_CHAIN_CLI:-${REPO_ROOT}/bin/oak-chain.mjs}"
 WRITE_WAIT_SECONDS="${WRITE_WAIT_SECONDS:-90}"
+REQUIRE_SIGNED_URL="${REQUIRE_SIGNED_URL:-false}"
 OPERATION_ID=""
 STORAGE_PATH=""
 
@@ -80,32 +84,6 @@ require_settlement() {
     fi
 }
 
-# Check if IPFS is running
-check_ipfs() {
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${CYAN}🔍 Checking IPFS Status${NC}"
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    
-    if ! command -v ipfs &> /dev/null; then
-        echo -e "${RED}❌ IPFS not installed${NC}"
-        echo -e "${YELLOW}   Install with: brew install kubo${NC}"
-        exit 1
-    fi
-    
-    if ! curl -s -X POST http://127.0.0.1:5001/api/v0/version > /dev/null 2>&1; then
-        echo -e "${YELLOW}⚠️  IPFS daemon not running${NC}"
-        echo -e "${YELLOW}   Starting IPFS daemon...${NC}"
-        ipfs daemon > /dev/null 2>&1 &
-        sleep 2
-        echo -e "${GREEN}✅ IPFS daemon started${NC}"
-    else
-        echo -e "${GREEN}✅ IPFS daemon running${NC}"
-    fi
-    
-    IPFS_VERSION=$(curl -s -X POST http://127.0.0.1:5001/api/v0/version | jq -r '.Version' 2>/dev/null || echo "unknown")
-    echo -e "${CYAN}   Version: ${IPFS_VERSION}${NC}"
-}
-
 # Check validator status
 check_validator() {
     echo ""
@@ -122,15 +100,7 @@ check_validator() {
     echo -e "${GREEN}✅ Validator online${NC}"
     
     HEALTH_JSON=$(curl -s "$VALIDATOR_URL/health")
-    BLOBSTORE_ACTIVE=$(echo "$HEALTH_JSON" | jq -r '.blobStoreActive // false' 2>/dev/null || echo "false")
-    BLOBSTORE_TYPE=$(echo "$HEALTH_JSON" | jq -r '.blobStoreType // "unknown"' 2>/dev/null || echo "unknown")
-
-    if [ "$BLOBSTORE_ACTIVE" = "true" ]; then
-        echo -e "${GREEN}✅ BlobStore active (${BLOBSTORE_TYPE})${NC}"
-    else
-        echo -e "${YELLOW}⚠️  BlobStore not reported active${NC}"
-        echo -e "${YELLOW}   Set: export BLOBSTORE_TYPE=ipfs${NC}"
-    fi
+    binary_check_blob_store "$HEALTH_JSON" || exit 1
 }
 
 # Check binary file
@@ -156,28 +126,10 @@ check_binary() {
     echo -e "${CYAN}   Type: $FILE_TYPE${NC}"
     
     if [ $FILE_SIZE -lt 16384 ]; then
-        echo -e "${YELLOW}   ⚠️  Warning: File < 16KB (will be stored inline in segments, not IPFS)${NC}"
+        echo -e "${YELLOW}   ⚠️  Warning: File < 16KB (may be stored inline in segments, not in the blob store)${NC}"
     else
-        echo -e "${GREEN}   ✓ File ≥ 16KB (will be stored in IPFS)${NC}"
+        echo -e "${GREEN}   ✓ File ≥ 16KB (goes to the cloud blob store)${NC}"
     fi
-}
-
-# Upload binary to IPFS (for comparison)
-upload_to_ipfs() {
-    echo ""
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${CYAN}📤 Pre-Upload to IPFS (for CID comparison)${NC}"
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    
-    echo -e "${YELLOW}   Uploading to IPFS...${NC}"
-    IPFS_RESPONSE=$(ipfs add --quiet "$BINARY_FILE")
-    EXPECTED_CID=$(echo "$IPFS_RESPONSE" | awk '{print $1}')
-    
-    echo -e "${GREEN}✅ Uploaded to IPFS${NC}"
-    echo -e "${CYAN}   Expected CID: $EXPECTED_CID${NC}"
-    
-    # Unpin it (we want validator to pin it, not us)
-    ipfs pin rm "$EXPECTED_CID" > /dev/null 2>&1 || true
 }
 
 # Create write proposal with binary
@@ -195,7 +147,7 @@ submit_proposal() {
     local tx_json
     if ! tx_json=$(OAK_TEST_PRIVATE_KEY="$OAK_TEST_PRIVATE_KEY" node "$OAK_CHAIN_CLI" tx write --key-env OAK_TEST_PRIVATE_KEY \
         --proposal-id "$PROPOSAL_ID" --tx-hash "$TX_HASH" --content-type file \
-        --message "[IPFS TEST] Binary upload: $(basename "$BINARY_FILE") ($MIME_TYPE)" --format json); then
+        --message "[BINARY TEST] Binary upload: $(basename "$BINARY_FILE") ($MIME_TYPE)" --format json); then
         echo -e "${RED}❌ Could not build the signed write (check OAK_TEST_PRIVATE_KEY)${NC}"
         exit 1
     fi
@@ -293,194 +245,50 @@ wait_for_write() {
     exit 1
 }
 
-# Check if node exists in Oak
+# Check the committed Oak node
 check_oak_node() {
     echo ""
     echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo -e "${CYAN}🌳 Checking Oak Node${NC}"
     echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    
-    if [ -z "$STORAGE_PATH" ]; then
-        echo -e "${RED}❌ Missing storagePath in proposal response${NC}"
-        exit 1
-    fi
-
-    ENCODED_PATH=$(printf '%s' "$STORAGE_PATH" | jq -sRr @uri)
-    NODE_RESPONSE=$(curl -s "$VALIDATOR_URL/api/explore?path=$ENCODED_PATH")
-
-    if echo "$NODE_RESPONSE" | jq -e '.properties."jcr:data"' > /dev/null 2>&1; then
-        BINARY_DESCRIPTOR=$(echo "$NODE_RESPONSE" | jq -r '.properties."jcr:data" // empty')
-        STORED_CID=$(echo "$NODE_RESPONSE" | jq -r '.properties."ipfsCid" // empty')
-        STORED_BLOB_ID=$(echo "$NODE_RESPONSE" | jq -r '.properties."jcr:blobId" // empty')
-        STORAGE_MODE=$(echo "$NODE_RESPONSE" | jq -r '.properties."oak:binaryStorageMode" // empty')
-
-        echo -e "${GREEN}✅ Node exists in Oak${NC}"
-        echo -e "${CYAN}   Path: $STORAGE_PATH${NC}"
-
-        if [[ "$BINARY_DESCRIPTOR" == \[Binary:* ]]; then
-            echo -e "${GREEN}✅ jcr:data stored as Oak binary${NC}"
-            echo -e "${CYAN}   $BINARY_DESCRIPTOR${NC}"
-        else
-            echo -e "${RED}❌ jcr:data is not stored as a binary${NC}"
-            echo -e "${YELLOW}   Value: $BINARY_DESCRIPTOR${NC}"
-            exit 1
-        fi
-
-        if [ -n "$STORED_BLOB_ID" ]; then
-            echo -e "${GREEN}✅ Found jcr:blobId${NC}"
-            echo -e "${CYAN}   Blob ID: $STORED_BLOB_ID${NC}"
-        else
-            echo -e "${RED}❌ Missing jcr:blobId${NC}"
-            exit 1
-        fi
-
-        if [ -n "$STORED_CID" ]; then
-            echo -e "${GREEN}✅ Found ipfsCid${NC}"
-            echo -e "${CYAN}   CID: $STORED_CID${NC}"
-            if [ -n "$EXPECTED_CID" ] && [ "$STORED_CID" != "$EXPECTED_CID" ]; then
-                echo -e "${YELLOW}⚠️  Stored CID differs from pre-upload CID${NC}"
-                echo -e "${YELLOW}   Expected: $EXPECTED_CID${NC}"
-            fi
-        else
-            echo -e "${RED}❌ Missing ipfsCid${NC}"
-            exit 1
-        fi
-
-        if [ -n "$STORAGE_MODE" ]; then
-            echo -e "${GREEN}✅ Storage mode recorded${NC}"
-            echo -e "${CYAN}   oak:binaryStorageMode: $STORAGE_MODE${NC}"
-        fi
-    else
-        echo -e "${RED}❌ Node not found in Oak${NC}"
-        echo -e "${YELLOW}   Response: $NODE_RESPONSE${NC}"
-        exit 1
-    fi
+    binary_check_oak_node "$VALIDATOR_URL" "$STORAGE_PATH" || exit 1
 }
 
-# Check IPFS pinned CIDs
-check_ipfs_pins() {
+# Read the bytes back through a signed download URL
+read_back_binary() {
     echo ""
     echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${CYAN}📌 Checking IPFS Pins${NC}"
+    echo -e "${CYAN}📥 Reading the Binary Back (signed download URL)${NC}"
     echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    
-    echo -e "${YELLOW}   Querying IPFS pins...${NC}"
-    PINS=$(ipfs pin ls --type=recursive 2>/dev/null || echo "")
-    
-    if [ -z "$PINS" ]; then
-        echo -e "${YELLOW}⚠️  No pins found${NC}"
-        return
-    fi
-    
-    echo -e "${GREEN}✅ Pinned CIDs:${NC}"
-    echo "$PINS" | while read -r line; do
-        CID=$(echo "$line" | awk '{print $1}')
-        echo -e "${CYAN}   • $CID${NC}"
-    done
-    
-    if [ ! -z "$EXPECTED_CID" ]; then
-        PIN_STATUS=$(ipfs pin ls --type=all "$EXPECTED_CID" 2>/dev/null || true)
-        if [ -n "$PIN_STATUS" ]; then
-            PIN_TYPE=$(echo "$PIN_STATUS" | awk '{print $2}' | head -n1)
-            echo -e "${GREEN}✅ Expected CID pin state: ${PIN_TYPE:-unknown} (${EXPECTED_CID})${NC}"
-        else
-            echo -e "${RED}❌ Expected CID is not pinned: $EXPECTED_CID${NC}"
-            exit 1
-        fi
-    fi
-}
-
-# Retrieve binary from IPFS
-retrieve_from_ipfs() {
-    if [ -z "$EXPECTED_CID" ]; then
-        echo -e "${YELLOW}⚠️  No CID to retrieve${NC}"
-        return
-    fi
-    
-    echo ""
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${CYAN}📥 Retrieving Binary from IPFS${NC}"
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    
-    RETRIEVED_FILE="/tmp/retrieved-$(basename "$BINARY_FILE")"
-    
-    echo -e "${YELLOW}   Fetching CID: $EXPECTED_CID${NC}"
-    if ipfs cat "$EXPECTED_CID" > "$RETRIEVED_FILE" 2>/dev/null; then
-        echo -e "${GREEN}✅ Binary retrieved from IPFS${NC}"
-        echo -e "${CYAN}   Saved to: $RETRIEVED_FILE${NC}"
-        
-        # Compare checksums
-        ORIGINAL_MD5=$(md5 -q "$BINARY_FILE" 2>/dev/null || md5sum "$BINARY_FILE" | awk '{print $1}')
-        RETRIEVED_MD5=$(md5 -q "$RETRIEVED_FILE" 2>/dev/null || md5sum "$RETRIEVED_FILE" | awk '{print $1}')
-        
-        if [ "$ORIGINAL_MD5" == "$RETRIEVED_MD5" ]; then
-            echo -e "${GREEN}✅ Checksums match!${NC}"
-            echo -e "${CYAN}   MD5: $ORIGINAL_MD5${NC}"
-        else
-            echo -e "${RED}❌ Checksums don't match!${NC}"
-            echo -e "${CYAN}   Original:  $ORIGINAL_MD5${NC}"
-            echo -e "${CYAN}   Retrieved: $RETRIEVED_MD5${NC}"
-        fi
-    else
-        echo -e "${RED}❌ Failed to retrieve from IPFS${NC}"
-    fi
-}
-
-# Show IPFS stats
-show_ipfs_stats() {
-    echo ""
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${CYAN}📊 IPFS Repository Stats${NC}"
-    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    
-    REPO_STATS=$(ipfs repo stat 2>/dev/null || echo "{}")
-    REPO_SIZE=$(echo "$REPO_STATS" | grep "RepoSize" | awk '{print $2}')
-    NUM_OBJECTS=$(echo "$REPO_STATS" | grep "NumObjects" | awk '{print $2}')
-    
-    if [ ! -z "$REPO_SIZE" ]; then
-        echo -e "${CYAN}   Repository Size: $REPO_SIZE bytes${NC}"
-        echo -e "${CYAN}   Number of Objects: $NUM_OBJECTS${NC}"
-    else
-        echo -e "${YELLOW}   Stats not available${NC}"
-    fi
+    binary_read_back "$VALIDATOR_URL" "$BINARY_BLOB_ID" "$BINARY_FILE" || exit 1
 }
 
 # Main execution
 main() {
     echo -e "${PURPLE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${PURPLE}🚀 IPFS Binary Upload Test - DO IT LIVE! 🎉${NC}"
+    echo -e "${PURPLE}🚀 Binary Upload Test (Sepolia) - DO IT LIVE! 🎉${NC}"
     echo -e "${PURPLE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo ""
     
     require_settlement
-    check_ipfs
     check_validator
     check_binary
-    upload_to_ipfs
     submit_proposal
     wait_for_write
     check_oak_node
-    check_ipfs_pins
-    retrieve_from_ipfs
-    show_ipfs_stats
+    read_back_binary
     
     echo ""
     echo -e "${PURPLE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${GREEN}✅ IPFS Binary Upload Test Complete!${NC}"
+    echo -e "${GREEN}✅ Binary Upload Test Complete!${NC}"
     echo -e "${PURPLE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo ""
     echo -e "${CYAN}📝 Summary:${NC}"
     echo -e "${CYAN}   Binary File: $BINARY_FILE${NC}"
     echo -e "${CYAN}   Operation ID: $OPERATION_ID${NC}"
     echo -e "${CYAN}   Oak Node Path: $STORAGE_PATH${NC}"
-    echo -e "${CYAN}   Expected CID: $EXPECTED_CID${NC}"
+    echo -e "${CYAN}   Blob ID: $BINARY_BLOB_ID (${BINARY_BLOB_STORE_TYPE} blob store)${NC}"
     echo -e "${CYAN}   Test Wallet: $TEST_WALLET${NC}"
-    echo ""
-    echo -e "${YELLOW}💡 Next Steps:${NC}"
-    echo -e "${YELLOW}   1. Check validator dashboard: $VALIDATOR_URL${NC}"
-    echo -e "${YELLOW}   2. View IPFS repo: ipfs repo stat${NC}"
-    echo -e "${YELLOW}   3. List all pins: ipfs pin ls${NC}"
-    echo -e "${YELLOW}   4. Retrieve binary: ipfs cat $EXPECTED_CID${NC}"
     echo ""
 }
 

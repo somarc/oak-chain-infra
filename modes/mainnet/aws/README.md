@@ -15,7 +15,7 @@ Suggested future structure:
 
 - `network/`
 - `validators/`
-- `ipfs/`
+- `blob-storage/`
 - `security/`
 - `observability/`
 - `runbooks/`

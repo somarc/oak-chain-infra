@@ -8,6 +8,8 @@ MOCK_VALIDATORS_DIR="$SCRIPT_DIR/../../../mock/validators"
 PREVENT_SLEEP_SCRIPT="$MOCK_VALIDATORS_DIR/lifecycle/prevent-sleep.sh"
 WATCHDOG_SCRIPT="$MOCK_VALIDATORS_DIR/monitoring/validator-failure-watchdog.sh"
 LOAD_OBSERVER_SCRIPT="$MOCK_VALIDATORS_DIR/monitoring/load-bottleneck-observer.sh"
+# shellcheck source=../../../mock/validators/lifecycle/lib/blob-storage.sh
+source "$MOCK_VALIDATORS_DIR/lifecycle/lib/blob-storage.sh"
 export LIFECYCLE_DIR="$SCRIPT_DIR"
 PID_DIR="${PID_DIR:-$HOME/oak-chain/pids}"
 LOG_DIR="${LOG_DIR:-$HOME/oak-chain/logs}"
@@ -28,11 +30,6 @@ ENABLE_LOAD_OBSERVER="${ENABLE_LOAD_OBSERVER:-true}"
 CLUSTER_SIZE="${OAK_CLUSTER_SIZE:-3}"
 CLUSTER_WALLET_FILE="${CLUSTER_WALLET_FILE:-$HOME/oak-chain/cluster-keystore.properties}"
 MODE_CONFIG_FILE="${MODE_CONFIG_FILE:-$SCRIPT_DIR/../config/sepolia.env}"
-IPFS_API_HTTP="${IPFS_API_HTTP:-http://127.0.0.1:5001}"
-IPFS_READY_TIMEOUT_SECONDS="${IPFS_READY_TIMEOUT_SECONDS:-30}"
-AUTO_START_IPFS="${AUTO_START_IPFS:-true}"
-IPFS_DAEMON_LOG_FILE="${IPFS_DAEMON_LOG_FILE:-$LOG_DIR/ipfs-daemon.log}"
-IPFS_PID_FILE="${IPFS_PID_FILE:-$PID_DIR/ipfs-daemon.pid}"
 NODES=()
 HTTP_PORTS=()
 
@@ -78,11 +75,9 @@ Options:
   --no-load-observer Disable load bottleneck observer auto-start.
 
 Environment:
-  IPFS_API_HTTP              IPFS API base URL (default: $IPFS_API_HTTP)
-  IPFS_READY_TIMEOUT_SECONDS Max seconds to wait for IPFS API readiness (default: $IPFS_READY_TIMEOUT_SECONDS)
-  AUTO_START_IPFS            Auto-start IPFS daemon if API is unavailable (default: $AUTO_START_IPFS)
-  IPFS_DAEMON_LOG_FILE       Log file for auto-started IPFS daemon (default: $IPFS_DAEMON_LOG_FILE)
-  IPFS_PID_FILE              PID file for auto-started IPFS daemon (default: $IPFS_PID_FILE)
+  OAK_BLOB_BACKEND           Required: aws (AWS S3, Cloudflare R2, S3-compatible) or azure, with its settings
+                             (OAK_BLOB_AWS_* / OAK_BLOB_AZURE_*). Secrets come from your shell environment only;
+                             see ../../../mock/validators/lifecycle/lib/blob-storage.sh
   OAK_PROPOSAL_BATCH_MAX                Queue sender batch max (OSGi cfg + optional JVM fallback)
   OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE  Finalization chunk size (OSGi cfg + optional JVM fallback)
   OAK_PROPOSAL_FINALIZATION_CHUNK_DELAY_MS Delay between finalization chunks in ms (default 0)
@@ -214,6 +209,13 @@ if ! validate_sepolia_config; then
   exit 1
 fi
 
+# Cloud blob storage, before anything is stopped or launched. The validators inherit the
+# OAK_BLOB_* / AWS_* environment; secrets are never passed as -D options.
+if ! oak_blob_require; then
+  exit 1
+fi
+echo "• Blob storage: $(oak_blob_describe)"
+
 if [ "$CLUSTER_SIZE" != "3" ] && [ "$CLUSTER_SIZE" != "5" ]; then
   echo "Invalid OAK_CLUSTER_SIZE=$CLUSTER_SIZE (expected 3 or 5)"
   exit 1
@@ -305,36 +307,6 @@ ensure_cluster_wallet() {
 is_pid_alive() {
   local pid="$1"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
-}
-
-is_ipfs_daemon_pid() {
-  local pid="$1"
-  local cmd
-  [ -n "$pid" ] || return 1
-  cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-  [[ "$cmd" == *"ipfs daemon"* || "$cmd" == *"kubo daemon"* ]]
-}
-
-find_ipfs_daemon_pid() {
-  pgrep -f "(ipfs|kubo) daemon" 2>/dev/null | head -n 1 || true
-}
-
-ipfs_process_running() {
-  [ -n "$(find_ipfs_daemon_pid)" ]
-}
-
-ipfs_pid_from_file() {
-  if [ -f "$IPFS_PID_FILE" ]; then
-    tr -d '[:space:]' < "$IPFS_PID_FILE" 2>/dev/null || true
-  fi
-}
-
-cleanup_stale_ipfs_pid_file() {
-  local pid
-  pid="$(ipfs_pid_from_file)"
-  if [ -n "$pid" ] && ! is_ipfs_daemon_pid "$pid"; then
-    rm -f "$IPFS_PID_FILE" 2>/dev/null || true
-  fi
 }
 
 cleanup_stale_pid_file() {
@@ -498,146 +470,8 @@ build_consensus_jars() {
   )
 }
 
-ipfs_api_is_ready() {
-  local base="$1"
-  # Kubo accepts POST for /api/v0/* endpoints.
-  curl -sS -X POST --max-time 2 "$base/api/v0/version" >/dev/null 2>&1 || \
-    curl -sS -X POST --max-time 2 "$base/api/v0/id" >/dev/null 2>&1
-}
-
-try_ipfs_api_candidates() {
-  local base="$IPFS_API_HTTP"
-  local alt=""
-  if [ "$IPFS_API_HTTP" = "http://127.0.0.1:5001" ]; then
-    alt="http://localhost:5001"
-  elif [ "$IPFS_API_HTTP" = "http://localhost:5001" ]; then
-    alt="http://127.0.0.1:5001"
-  fi
-
-  if ipfs_api_is_ready "$base"; then
-    IPFS_API_HTTP="$base"
-    return 0
-  fi
-  if [ -n "$alt" ] && ipfs_api_is_ready "$alt"; then
-    IPFS_API_HTTP="$alt"
-    return 0
-  fi
-  return 1
-}
-
-start_ipfs_daemon_if_needed() {
-  if [ "$AUTO_START_IPFS" != "true" ]; then
-    return 0
-  fi
-  if ! command -v ipfs >/dev/null 2>&1; then
-    return 0
-  fi
-
-  cleanup_stale_ipfs_pid_file
-  local tracked_pid
-  tracked_pid="$(ipfs_pid_from_file)"
-  if is_ipfs_daemon_pid "$tracked_pid"; then
-    echo "• IPFS daemon already tracked (PID: $tracked_pid)"
-    return 0
-  elif [ -n "$tracked_pid" ]; then
-    echo "⚠️  Ignoring stale IPFS pid file entry ($tracked_pid is not ipfs daemon)"
-    rm -f "$IPFS_PID_FILE" 2>/dev/null || true
-  fi
-
-  if ipfs_process_running; then
-    echo "• IPFS daemon process detected (PID: $(find_ipfs_daemon_pid)); skipping auto-start and waiting for API readiness"
-    return 0
-  fi
-
-  echo "• Attempting to auto-start IPFS daemon..."
-  if [ ! -d "$HOME/.ipfs" ]; then
-    echo "  - Initializing IPFS repo at $HOME/.ipfs"
-    if ! ipfs init >/dev/null 2>&1; then
-      echo "⚠️  Failed to initialize IPFS repo automatically"
-      return 1
-    fi
-  fi
-
-  nohup ipfs daemon > "$IPFS_DAEMON_LOG_FILE" 2>&1 &
-  local ipfs_pid=$!
-  echo "$ipfs_pid" > "$IPFS_PID_FILE"
-  echo "  - IPFS daemon started (PID: $ipfs_pid)"
-  echo "  - Logs: $IPFS_DAEMON_LOG_FILE"
-  sleep 1
-  if ! is_pid_alive "$ipfs_pid"; then
-    ipfs_pid="$(find_ipfs_daemon_pid)"
-    if is_ipfs_daemon_pid "$ipfs_pid"; then
-      echo "$ipfs_pid" > "$IPFS_PID_FILE"
-      return 0
-    fi
-    echo "❌ IPFS daemon exited immediately after startup"
-    if [ -f "$IPFS_DAEMON_LOG_FILE" ]; then
-      echo "   Last daemon log lines:"
-      tail -n 40 "$IPFS_DAEMON_LOG_FILE" || true
-    fi
-    rm -f "$IPFS_PID_FILE" 2>/dev/null || true
-    return 1
-  fi
-  return 0
-}
-
-wait_for_ipfs_api() {
-  local deadline=$(( $(date +%s) + IPFS_READY_TIMEOUT_SECONDS ))
-
-  echo "• Waiting for IPFS API readiness (base: $IPFS_API_HTTP)"
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    if try_ipfs_api_candidates; then
-      echo "✅ IPFS API ready ($IPFS_API_HTTP)"
-      return 0
-    fi
-    sleep 1
-  done
-
-  echo "❌ IPFS API not ready after ${IPFS_READY_TIMEOUT_SECONDS}s (base: $IPFS_API_HTTP)"
-  echo "   Start IPFS daemon and retry:"
-  echo "   ipfs daemon"
-  if [ -f "$IPFS_PID_FILE" ]; then
-    pid="$(cat "$IPFS_PID_FILE" 2>/dev/null || true)"
-    if [ -n "$pid" ] && ! is_pid_alive "$pid"; then
-      echo "   Note: tracked IPFS PID is not alive ($pid)"
-    fi
-  fi
-  if [ -f "$IPFS_DAEMON_LOG_FILE" ]; then
-    echo "   Auto-start log: $IPFS_DAEMON_LOG_FILE"
-    echo "   Last daemon log lines:"
-    tail -n 40 "$IPFS_DAEMON_LOG_FILE" || true
-  fi
-  return 1
-}
-
-ensure_ipfs_ready() {
-  if try_ipfs_api_candidates; then
-    return 0
-  fi
-  start_ipfs_daemon_if_needed || true
-  wait_for_ipfs_api
-}
-
-if command -v ipfs >/dev/null 2>&1; then
-  if ipfs_process_running; then
-    echo "✅ IPFS daemon detected"
-  else
-    echo "⚠️  IPFS daemon process not detected (will rely on API readiness check)"
-  fi
-else
-  echo "⚠️  ipfs CLI not found; checking API endpoint directly"
-fi
-
-if ! ensure_ipfs_ready; then
-  exit 1
-fi
-
 if [ "$BUILD_ON_START" = "true" ]; then
   build_consensus_jars
-  # Build can take long enough for externally managed daemons to disappear; re-validate before startup.
-  if ! ensure_ipfs_ready; then
-    exit 1
-  fi
 fi
 
 ensure_cluster_wallet
@@ -658,11 +492,6 @@ for node in "${NODES[@]}"; do
   if [ -f "$pid_file" ] && is_pid_alive "$(cat "$pid_file" 2>/dev/null || true)"; then
     echo "• Validator-$node already running (PID $(cat "$pid_file"))"
     continue
-  fi
-
-  if ! ensure_ipfs_ready; then
-    echo "❌ IPFS is not ready; aborting validator startup before node-$node launch."
-    exit 1
   fi
 
   rm -f "$pid_file"

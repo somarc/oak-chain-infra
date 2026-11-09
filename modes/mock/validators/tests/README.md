@@ -26,7 +26,7 @@ evidence contract.
 - `suites/`
   - Top-level orchestrators that combine multiple focused tests into a larger acceptance run.
 - `integration/`
-  - Cross-system integrations such as binary/IPFS persistence.
+  - Cross-system integrations such as binary upload and cloud blob store read-back.
 - `manual/`
   - Broad endpoint enumeration and ad hoc diagnostics.
 - `monitoring/`
@@ -54,9 +54,13 @@ still routes to the same shard; roles therefore use distinct first bytes.
   - Proves writes, deletes, wallet namespace delete, graceful restart, hard
     crash, follower catch-up, and size-aware quorum envelope in one cluster.
 - `integration/test-binary-upload.sh`
-  - Primary binary/IPFS integration gate.
-  - Proves binary proposal acceptance, Oak node materialization, IPFS CID
-    persistence, pinning, and byte-for-byte retrieval.
+  - Primary binary integration gate.
+  - Proves validator-hosted binary proposal acceptance, Oak node
+    materialization (`jcr:data` binary, `jcr:blobId`), and byte-for-byte
+    read-back through `GET /v1/binary/download-url/{blobId}` (sha256). Without
+    URL signing keys on the validator it reads `/api/blob` instead, unless
+    `REQUIRE_SIGNED_URL=true`. Checks live in `lib/_binary_readback_lib.sh`
+    (shared with the Sepolia test).
 - `suites/mock-scale-staircase.sh`
   - Full staircase acceptance run.
   - Walks through single-cluster 3-node, single-cluster 5-node, dual-cluster
@@ -222,11 +226,12 @@ still routes to the same shard; roles therefore use distinct first bytes.
     bounded `503 mount_*`; both clusters stay logically converged. Does not
     prove: GC at production intervals or under write load (charter 4.1: no
     GC concurrent with write pressure), cluster A's GC, GC across a member
-    restart or leader change, Kubo block reclamation (Kubo's own GC), or
-    behaviour with separate IPFS nodes per member (all local clusters share
-    one Kubo, so a member that did not delete a record counts it `absent`).
+    restart or leader change, object deletion as seen by the cloud provider
+    itself, or behaviour with a store per member (the members of a cluster
+    share one bucket/container, so a member that did not delete a record
+    counts it `absent`).
   - Evidence: `$FED_3X2_ROOT/evidence/gc-<UTC>/` in the smoke's format plus
-    `gc.json` (items with paths, blob ids, CIDs and sha256s; the timeline;
+    `gc.json` (items with paths, blob ids and sha256s; the timeline;
     every reader read; every GC run seen per member; binary GC state). Bulk
     payloads are recorded as length + sha256. Exit 0 PASS, 1 FAIL, 2 refused.
 - `stability/aeron-warm-failover-smoke.sh`
@@ -245,10 +250,12 @@ still routes to the same shard; roles therefore use distinct first bytes.
 - Validator cluster running, or a suite that can start one.
 - `curl` and `python3` installed.
 - `jq` recommended.
-- Local IPFS available when running binary/IPFS or proposal suites. Its gateway
-  belongs on `127.0.0.1:5080`, off every validator port; an older `~/.ipfs`
-  keeps `8099` until reconfigured (`../TROUBLESHOOTING.md`, IPFS gateway on a
-  validator port).
+- Cloud blob storage configured in your shell for any suite that starts a
+  cluster: `OAK_BLOB_BACKEND` and its settings (`../README.md`, "Cloud blob
+  storage"). Multi-cluster suites need a bucket/container per cluster
+  (`CLUSTER_B_BLOB_AWS_BUCKET`, `CLUSTER_C_BLOB_AWS_BUCKET`, or the
+  `*_BLOB_AZURE_CONTAINER` equivalents). The tests themselves need no blob
+  credentials.
 
 ## Usage
 
@@ -272,7 +279,7 @@ bash ./surfaces/proposal-surfaces-single-cluster.sh
 # Primary proposal-surface acceptance gate
 bash ./surfaces/proposal-surfaces-3x2.sh
 
-# Binary/IPFS integration proof
+# Binary upload + read-back proof
 ./integration/test-binary-upload.sh
 
 # Full staircase run
@@ -287,18 +294,11 @@ Run all commands from the repo root:
 cd /Users/mhess/aem/aem-code/OAK
 ```
 
-Start local IPFS in one terminal:
+Export the blob storage settings first (see Prerequisites), then run the full
+staircase acceptance suite:
 
 ```bash
 cd /Users/mhess/aem/aem-code/OAK
-ipfs daemon
-```
-
-Run the full staircase acceptance suite in another terminal:
-
-```bash
-cd /Users/mhess/aem/aem-code/OAK
-AUTO_START_IPFS=false \
 bash oak-chain-infra/modes/mock/validators/tests/suites/mock-scale-staircase.sh
 ```
 
@@ -336,7 +336,6 @@ Run the longer staircase plus soak variant:
 
 ```bash
 cd /Users/mhess/aem/aem-code/OAK
-AUTO_START_IPFS=false \
 RUN_WARM_FAILOVER=true \
 WARM_FAILOVER_CYCLES=3 \
 SOAK_CYCLES=8 \
@@ -349,7 +348,6 @@ Run the focused single-cluster 3-node acceptance gate:
 
 ```bash
 cd /Users/mhess/aem/aem-code/OAK
-AUTO_START_IPFS=false \
 CLUSTER_CONFIG=/Users/mhess/aem/aem-code/OAK/oak-chain-infra/modes/mock/validators/config/single-cluster-3.env \
 bash oak-chain-infra/modes/mock/validators/tests/surfaces/proposal-surfaces-single-cluster.sh
 ```
@@ -358,7 +356,6 @@ Run the focused single-cluster 5-node acceptance gate:
 
 ```bash
 cd /Users/mhess/aem/aem-code/OAK
-AUTO_START_IPFS=false \
 CLUSTER_CONFIG=/Users/mhess/aem/aem-code/OAK/oak-chain-infra/modes/mock/validators/config/single-cluster-5.env \
 bash oak-chain-infra/modes/mock/validators/tests/surfaces/proposal-surfaces-single-cluster.sh
 ```
@@ -367,14 +364,13 @@ Run the primary 3x2 proposal-surface acceptance gate:
 
 ```bash
 cd /Users/mhess/aem/aem-code/OAK
-AUTO_START_IPFS=false \
 bash oak-chain-infra/modes/mock/validators/tests/surfaces/proposal-surfaces-3x2.sh
 ```
 
 ## Latest Validated Result
 
-As of `2026-03-26`, the mock staircase lane is green across staged reruns with
-local IPFS.
+As of `2026-03-26`, the mock staircase lane is green across staged reruns
+(with the former local blob daemon; not yet rerun on cloud blob storage).
 
 Validated phases:
 

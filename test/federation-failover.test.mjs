@@ -58,10 +58,13 @@ test('the real member control loads the cluster-a pack, drops the env jar and ex
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'oak-member-control-'));
   try {
-    // A copy of lib/fed-3x2.sh beside a stand-in member.sh that reports what it was given.
+    // A copy of lib/fed-3x2.sh (and the blob-storage.sh it sources) beside a stand-in member.sh that
+    // reports what it was given.
     const lifecycleDir = path.join(dir, 'lifecycle');
     await mkdir(path.join(lifecycleDir, 'lib'), { recursive: true });
-    await copyFile(path.join(repoRoot, 'modes/mock/validators/lifecycle/lib/fed-3x2.sh'), path.join(lifecycleDir, 'lib/fed-3x2.sh'));
+    for (const lib of ['fed-3x2.sh', 'blob-storage.sh']) {
+      await copyFile(path.join(repoRoot, 'modes/mock/validators/lifecycle/lib', lib), path.join(lifecycleDir, 'lib', lib));
+    }
     await writeFile(path.join(lifecycleDir, 'member.sh'), '#!/bin/bash\necho "args=$* root=$CLUSTER_RUNTIME_ROOT pids=$PID_DIR jar=${OAK_CONSENSUS_JAR:-unset} sha=${OAK_CONSENSUS_JAR_SHA256:-unset}"\n');
     await chmod(path.join(lifecycleDir, 'member.sh'), 0o755);
     const fedRoot = path.join(dir, 'home/oak-chain-federation/3x2');

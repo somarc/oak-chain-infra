@@ -16,8 +16,9 @@ import { promisify } from 'node:util';
 import { resolveConsoleConfig } from '../mock-console.mjs';
 
 const run = promisify(execFile);
-const SECRET_PATTERN = /(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|PRIVATE|MNEMONIC|CREDENTIAL)/i;
-const ENV_PATTERN = /^(OAK_|CLUSTER_|AERON_|IPFS_API|OPS_PROXY|PID_DIR$|LOG_DIR$)/;
+// Names that hold secrets never reach the evidence (OAK_BLOB_AZURE_CONNECTION_STRING embeds an account key).
+const SECRET_PATTERN = /(KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|PRIVATE|MNEMONIC|CREDENTIAL|CONNECTION_STRING)/i;
+const ENV_PATTERN = /^(OAK_|CLUSTER_|AERON_|OPS_PROXY|PID_DIR$|LOG_DIR$)/;
 
 export const RISK_CLASSES = Object.freeze({
   A: 'read-only',

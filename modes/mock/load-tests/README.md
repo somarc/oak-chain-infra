@@ -34,9 +34,9 @@ Every write and delete these scripts send is valid under the runtime's contract 
 | `12-unreachable-pause-rejoin-draft.sh` | 15 min (default) | via `06` | inherited | inherited | Pause one follower process (SIGSTOP) during active load, then resume (SIGCONT) and evaluate catch-up |
 
 Binary mix defaults:
-- Validator-hosted binaries are the default effective path.
-- Synthetic client-side `ipfsCid` traffic is disabled by default because the validator now requires known CID mappings for enterprise CID writes.
-- `ALLOW_SYNTHETIC_IPFS_CIDS=true` adds the synthetic-CID path back as an explicit **negative path**: validly signed writes that reference an `ipfsCid` the validator has never seen. The runtime must reject them (403 for non-enterprise clients, 422 for an unknown CID). Rejections are counted as `synthetic_cid_rejected`, not as failures, and any acceptance fails the run (`synthetic_cid_accepted`).
+- Binary writes (`BINARY_PERCENT`) are always validator-hosted uploads (multipart `file`); the validator
+  stores them in the cluster's cloud blob store. There is no client-side content-address path any more,
+  and `VALIDATOR_BINARY_PERCENT` / `ALLOW_SYNTHETIC_IPFS_CIDS` are gone. See `CLOUD-BLOB-STORAGE.md`.
 
 ## How to Run
 
@@ -90,8 +90,6 @@ export NUM_CLIENTS=15
 export MIN_WRITES_PER_CLIENT=500
 export MAX_WRITES_PER_CLIENT=5000
 export BINARY_PERCENT=20
-export VALIDATOR_BINARY_PERCENT=30
-export ALLOW_SYNTHETIC_IPFS_CIDS=false
 export HTTP_CONNECT_TIMEOUT_SECONDS=3
 export HTTP_REQUEST_TIMEOUT_SECONDS=30
 export SLEEP_MIN_MS=25

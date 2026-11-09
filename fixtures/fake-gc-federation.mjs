@@ -33,7 +33,7 @@ export async function startGcFederation({ faults = {} }) {
   ];
   const [clusterA, clusterB] = clusters;
   const content = new Map(); // B content: storagePath -> node
-  const index = new Map(); // B binary index: identifier -> cid
+  const index = new Map(); // B binary index: identifier -> reference position
   const store = new Map(); // shared DataStore records: identifier -> bytes
   const operations = new Map();
   const state = { clock: 0, deletesCommitted: 0, release: null, staleLeft: faults.staleReads ?? 0, missingLeft: faults.missingRead ? 1 : 0, read500Left: faults.read500 ? 1 : 0, gcActive: false };
@@ -95,7 +95,7 @@ export async function startGcFederation({ faults = {} }) {
     children: [],
     path: nodePath,
     properties: Object.fromEntries(Object.entries({
-      contentType: node.contentType, ipfsCid: node.ipfsCid, 'jcr:blobId': node.blobId,
+      contentType: node.contentType, 'jcr:blobId': node.blobId,
       'jcr:data': node.blobId ? `[Binary: ${node.length} bytes, id=${node.blobId}]` : undefined,
       message: node.message, 'oak:binaryStorageMode': node.blobId ? 'validator' : undefined, timestamp: String(node.timestamp), wallet: node.wallet,
     }).filter(([, value]) => value !== undefined)),
@@ -104,7 +104,7 @@ export async function startGcFederation({ faults = {} }) {
     const node = content.get(nodePath);
     if (node) return json(response, 200, nodeBody(nodePath, node));
     const match = /^\/:oak-chain-binaries\/[0-9a-f]{2}\/[0-9a-f]{2}\/([0-9a-f]{64})$/.exec(nodePath);
-    if (match && index.has(match[1])) return json(response, 200, { children: [], path: nodePath, properties: { cid: index.get(match[1]), refPosition: '7', refTime: '1' } });
+    if (match && index.has(match[1])) return json(response, 200, { children: [], path: nodePath, properties: { refPosition: index.get(match[1]), refTime: '1' } });
     return json(response, 404, { code: 'not_found', error: 'Node not found', success: false });
   };
   const listingB = (wallet) => ({ content: [...content.entries()].filter(([p]) => p.startsWith(`${namespaceRoot(wallet)}/`)).map(([p, node]) => ({ contentType: node.contentType, message: node.message, name: p.split('/').pop(), timestamp: node.timestamp })) });
@@ -175,9 +175,8 @@ export async function startGcFederation({ faults = {} }) {
           if (file) {
             node.identifier = sha(file);
             node.blobId = `${node.identifier}#${file.length}`;
-            node.ipfsCid = `bafy${node.identifier.slice(0, 40)}`;
             node.length = file.length;
-            index.set(node.identifier, node.ipfsCid);
+            index.set(node.identifier, '7');
             store.set(node.identifier, file);
           }
           content.set(storagePath, node);

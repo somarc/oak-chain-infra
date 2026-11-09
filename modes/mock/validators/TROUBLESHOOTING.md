@@ -1,43 +1,35 @@
 # Validator Troubleshooting
 
-## IPFS gateway on a validator port
+## Cloud blob storage
 
-Each validator binds two HTTP ports: `base + n*step` and `base + 1 + n*step`. In a 5-member
-cluster on base `8090` that is `8090`-`8099`; validator-4's second port is `8099`. The local
-IPFS gateway used to default to `8099` too, so while the daemon ran, a 5-member topology
-(`single-cluster-5`, `5x3`, `5x3x3`) either could not bind validator-4 or was refused by the
-`--fresh` root guard ("port 8099 is held by the IPFS daemon").
+Validators store binaries in a cloud bucket/container (`lib/blob-storage.sh`; profiles in
+`README.md`, "Cloud blob storage"). The lifecycle scripts check the settings before anything is
+stopped, wiped or launched, and name variables only, never a secret value.
 
-The gateway default is now `127.0.0.1:5080` (`lifecycle/lib/ipfs-gateway.sh`): next to Kubo's
-other ports (swarm `4001`, API `5001`) and outside every validator range (`8090`-`8099`,
-`8190`-`8199`, `8290`-`8299`), the OPS proxies (`8787`-`8789`) and Aeron (`9000`-`10006`).
-Kubo's own default, `8080`, is avoided because Docker and dev servers commonly hold it.
-
-An existing `~/.ipfs` repo keeps its own `Addresses.Gateway` until it is reconfigured;
-`start-cluster.sh` sets the port only when it initializes a new repo. Check it with
-`ipfs config Addresses.Gateway`. To move it, stop every cluster that uses the daemon (the
-validators' blob store talks to it), stop the daemon, then run:
-
-```bash
-ipfs config Addresses.Gateway /ip4/127.0.0.1/tcp/5080
-ipfs daemon   # or let start-cluster.sh auto-start it
-```
-
-Then relaunch each cluster with `start-cluster.sh` so all its members pick up the `5080` bases
-together.
-
-Until then:
-
-- `start-cluster.sh` warns that the validators' local gateway links point elsewhere, and fails
-  when the daemon's gateway sits on one of the cluster's own ports (any 5-member cluster on
-  base `8090`).
-- 3-member clusters still run; to keep the old port for them, export
-  `IPFS_GATEWAY_BASE=http://127.0.0.1:8099/ipfs/` and
-  `IPFS_LOCAL_GATEWAY_BASE=http://127.0.0.1:8099/ipfs/`.
-- `member.sh` restarts members of a cluster launched before this change with the old `8099`
-  bases (their launch record has no gateway keys), and refuses an `IPFS_GATEWAY_BASE` in the
-  environment that differs from the one the cluster was launched with. `start-cluster.sh`
-  refuses the same mismatch while any member of the root is still running.
+- `Validator blob storage is not configured. Missing: …`: export the named variables in your
+  shell (or the gitignored workspace `.env.local`) and rerun. `OAK_BLOB_BACKEND` has no default.
+- `OAK_BLOB_AWS_ACCESS_KEY_ID and OAK_BLOB_AWS_SECRET_ACCESS_KEY go together`: set both, or
+  neither to use the AWS SDK chain (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` /
+  `AWS_SESSION_TOKEN` / `AWS_PROFILE`).
+- `Refusing JVM option -D…secret…=…`: a credential was put into `EXTRA_JAVA_OPTS`, where `ps`
+  and the launch record would show it. Export the matching environment variable instead.
+- `… resolve to the same blob store`: clusters that run side by side (3x2, 3x3, 5x3, 5x3x3,
+  federation 3x2) need their own bucket/container. Set the per-cluster override the message
+  points to (`CLUSTER_<A|B|C>_BLOB_*`, `FED_3X2_<A|B>_BLOB_*`).
+- `member.sh`: `OAK_BLOB_… in your environment, but this cluster was launched with …`: the
+  launch record names the store the running members use. Unset the variable (the recorded value
+  is used) or relaunch the whole cluster. Credentials are never recorded and always come from
+  your environment.
+- `start-cluster.sh`: `This cluster was launched with OAK_BLOB_…; this start would use …`: the
+  validator stores of that root reference blobs in the recorded store. Export the recorded value,
+  or start with `--fresh` (wipes the validator stores, not the bucket).
+- A cluster launched before cloud blob storage has no `OAK_BLOB_BACKEND` in its launch record and
+  its members ran the older runtime; binaries committed then are not in the bucket.
+  `start-cluster.sh` warns about it. Relaunch the whole cluster (`--fresh` for a clean start)
+  rather than restarting single members.
+- Validators start but writes with binaries fail: check `monitoring/triage-validator-logs.sh`
+  (`blob` column: S3/Azure exceptions, `NoSuchBucket`, `AccessDenied`, `AuthenticationFailed`)
+  and that the bucket/container exists in the region or account you configured.
 
 ## 3x2 Local Sharding: Aeron Collision Findings
 

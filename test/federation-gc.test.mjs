@@ -25,7 +25,7 @@ const PROFILE_OPTS = Object.entries(GC_TEST_PROFILE).map(([key, value]) => `-D${
 test('the JS test profile is exactly what FED_3X2_B_GC_JAVA_OPTS=test puts into cluster B\'s EXTRA_JAVA_OPTS', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'oak-fed-gc-'));
   try {
-    const script = 'set -euo pipefail; set -a; source "$1/mock.env"; source "$1/ipfs.env"; source "$1/$2"; set +a; printf %s "$EXTRA_JAVA_OPTS"';
+    const script = 'set -euo pipefail; set -a; source "$1/mock.env"; source "$1/$2"; set +a; printf %s "$EXTRA_JAVA_OPTS"';
     const load = (file, extra = {}) => spawnSync('bash', ['-c', script, 'pack', path.join(repoRoot, 'modes/mock/validators/config'), file],
       { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH, ...extra } });
     const b = load('fed-3x2-cluster-b.env', { FED_3X2_B_GC_JAVA_OPTS: 'test' });
@@ -232,7 +232,7 @@ test('GC on B observed through A\'s mount passes with bounded mount_stale reads'
   const gc = JSON.parse(readFileSync(path.join(summary.evidenceDir, 'gc.json'), 'utf8'));
   assert.equal(gc.items.length, 8);
   assert.ok(gc.items.every((item) => item.bytes === undefined && item.messageSha256), 'payloads are fingerprinted, not stored');
-  assert.ok(gc.items.filter((item) => item.kind === 'binary').every((item) => item.indexPath && item.ipfsCid && item.identifier === item.sha256));
+  assert.ok(gc.items.filter((item) => item.kind === 'binary').every((item) => item.indexPath && item.identifier === item.sha256));
   assert.ok(gc.runs.b1.filter((r) => r.type === 'full').length >= 2);
   const requests = readFileSync(path.join(summary.evidenceDir, 'requests.ndjson'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   const stale = requests.filter((r) => r.status === 503 && r.body?.code === 'mount_stale');

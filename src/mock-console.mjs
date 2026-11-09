@@ -131,11 +131,27 @@ const RESTORED_LAUNCH_KEYS = [
   'OAK_BLOCKCHAIN_MODE',
   'OPS_PROXY_PORT',
   'EXTRA_JAVA_OPTS',
-  'IPFS_GATEWAY_BASE',
-  'IPFS_LOCAL_GATEWAY_BASE',
+  // The blob store by name (never a credential): a restarted member writes where its peers write.
+  'OAK_BLOB_BACKEND',
+  'OAK_BLOB_AWS_BUCKET',
+  'OAK_BLOB_AWS_REGION',
+  'OAK_BLOB_AWS_ENDPOINT',
+  'OAK_BLOB_AZURE_CONTAINER',
   // The jar path only: member.sh pins the recorded sha256 itself, and a cluster start re-hashes.
   'OAK_CONSENSUS_JAR',
 ];
+
+// "aws:bucket", "aws:bucket@endpoint" or "azure:container" from the environment or the launch record;
+// "unset" when OAK_BLOB_BACKEND is missing. Names only: credentials are never read here.
+function blobStoreLabel(pick) {
+  const backend = pick('OAK_BLOB_BACKEND', '');
+  if (backend === 'aws') {
+    const endpoint = pick('OAK_BLOB_AWS_ENDPOINT', '');
+    return `aws:${pick('OAK_BLOB_AWS_BUCKET', '?')}${endpoint ? `@${endpoint.replace(/^https?:\/\//, '')}` : ''}`;
+  }
+  if (backend === 'azure') return `azure:${pick('OAK_BLOB_AZURE_CONTAINER', '?')}`;
+  return backend ? `${backend}?` : 'unset';
+}
 
 // Same precedence the lifecycle scripts use: explicit option, then environment, then the
 // launch record of the running cluster, then script defaults.
@@ -179,7 +195,7 @@ export async function resolveConsoleConfig({ options = {}, env = process.env, re
     home,
     httpBase: toPort(pick('OAK_VALIDATOR_HTTP_BASE_PORT', 8090), 'OAK_VALIDATOR_HTTP_BASE_PORT'),
     intervalMs: Number(option(options, 'interval-ms', DEFAULT_INTERVAL_MS)) || DEFAULT_INTERVAL_MS,
-    ipfsApi: String(pick('IPFS_API_HTTP', 'http://127.0.0.1:5001')).replace(/\/+$/, ''),
+    blobStore: blobStoreLabel(pick),
     launch,
     launchRecordPath,
     lifecycleDir: String(
@@ -306,7 +322,7 @@ export async function probeCluster(config, deps = {}) {
   const ids = [...Array(config.size).keys(), ...new Set(extraIds)].sort((a, b) => a - b);
   const pidFile = (name) => path.join(config.pidDir, name);
 
-  const [members, ops, ipfs, sidecarPids, walletText] = await Promise.all([
+  const [members, ops, sidecarPids, walletText] = await Promise.all([
     Promise.all(ids.map(async (id) => {
       const port = config.httpBase + id * config.step;
       const pid = await readPid(pidFile(`validator-${id}.pid`));
@@ -315,6 +331,7 @@ export async function probeCluster(config, deps = {}) {
       const json = health.json && typeof health.json === 'object' ? health.json : {};
       return {
         alive,
+        blobStoreType: typeof json.blobStoreType === 'string' ? json.blobStoreType : null,
         clusterHealthy: typeof json.clusterHealthy === 'boolean' ? json.clusterHealthy : null,
         httpCode: health.code,
         id,
@@ -331,7 +348,6 @@ export async function probeCluster(config, deps = {}) {
       const probe = await probeHttp(fetchImpl, `http://127.0.0.1:${config.opsPort}/ops/v1/overview`, { timeoutMs });
       return { alive: pidAlive(pid), code: probe.code, pid };
     })(),
-    probeHttp(fetchImpl, `${config.ipfsApi}/api/v0/version`, { method: 'POST', timeoutMs }),
     Promise.all(['caffeinate.pid', 'validator-watchdog.pid', 'load-bottleneck-observer.pid']
       .map(async (name) => readPid(pidFile(name)))),
     readText(config.walletFile),
@@ -347,7 +363,7 @@ export async function probeCluster(config, deps = {}) {
   const walletMatch = /^walletAddress=(.+)$/m.exec(walletText ?? '');
   return {
     at: Date.now(),
-    ipfs: { code: ipfs.code },
+    blob: { types: [...new Set(members.map((member) => member.blobStoreType).filter(Boolean))] },
     members,
     ops,
     quorum: quorumSummary(config, members),
@@ -635,7 +651,7 @@ export function renderStatusLines(config, snapshot, { color = false, now = Date.
 
   lines.push(spread(`${paint(color, 'bold accent', ' OAK CHAIN')} ${paint(color, 'dim', 'mock console')}`, paint(color, 'dim', clock(now)), width));
   lines.push(` cluster ${paint(color, 'bold', config.clusterName)} · ${config.size} members ${paint(color, 'dim', `(${config.sizeSource})`)} · runtime ${paint(color, 'bold', root)}`);
-  lines.push(paint(color, 'dim', fit(` ports http ${config.httpBase}+${config.step}n · aeron ${config.aeronBase} · ops :${config.opsPort} · ipfs ${config.ipfsApi}${launched}`, width)));
+  lines.push(paint(color, 'dim', fit(` ports http ${config.httpBase}+${config.step}n · aeron ${config.aeronBase} · ops :${config.opsPort} · blob ${config.blobStore}${launched}`, width)));
   const warnings = [...config.warnings];
   if (snapshot.members.some((member) => member.state === 'untracked')) {
     warnings.push(`validator ports answer but ${root} tracks no pid for them: a cluster may be running under another CLUSTER_RUNTIME_ROOT`);
@@ -679,11 +695,13 @@ export function renderStatusLines(config, snapshot, { color = false, now = Date.
   });
 
   const opsOk = snapshot.ops.code === 200 ? true : (snapshot.ops.alive || snapshot.ops.pid ? false : null);
-  const ipfsOk = snapshot.ipfs.code === 200 ? true : false;
+  // Members report the blob store they run on (aws or azure); none answering leaves it unknown.
+  const blobTypes = snapshot.blob?.types ?? [];
+  const blobOk = blobTypes.length === 0 ? null : blobTypes.every((type) => type === 'aws' || type === 'azure') && blobTypes.length === 1;
   lines.push([
     paint(color, 'bold', ' SERVICES '),
     ` ${serviceMark(color, opsOk, `ops :${config.opsPort}`)}`,
-    `   ${serviceMark(color, ipfsOk, 'ipfs')}`,
+    `   ${serviceMark(color, blobOk, `blob ${blobTypes.length ? blobTypes.join('/') : '—'}`)}`,
     `   ${serviceMark(color, snapshot.sidecars.sleep, 'sleep-guard')}`,
     `   ${serviceMark(color, snapshot.sidecars.watchdog, 'watchdog')}`,
     `   ${serviceMark(color, snapshot.sidecars.observer, 'observer')}`,

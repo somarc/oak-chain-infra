@@ -7,6 +7,8 @@ set -e
 
 # Get script directory and find workspace root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lifecycle/lib/blob-storage.sh
+source "$SCRIPT_DIR/../lifecycle/lib/blob-storage.sh"
 
 detect_workspace_root() {
     if [ -n "${OAK_ROOT:-}" ] && [ -d "${OAK_ROOT}/jackrabbit-oak" ]; then
@@ -174,11 +176,6 @@ LOG_FILE="$LOG_DIR/validator-$NODE_ID.log"
 CLUSTER_BASE_PORT="${AERON_CLUSTER_BASE_PORT:-9000}"
 AERON_DIR_BASE="$(resolve_aeron_dir_base)"
 AERON_DIR="${AERON_DIR:-${AERON_DIR_BASE}-${NODE_ID}-driver}"
-BLOBSTORE_TYPE="${BLOBSTORE_TYPE:-ipfs}"
-IPFS_API_ENDPOINT="${IPFS_API_ENDPOINT:-/ip4/127.0.0.1/tcp/5001}"
-# 5080, not 8099 (validator-4's standby port in 5-member clusters): lifecycle/lib/ipfs-gateway.sh.
-IPFS_GATEWAY_BASE="${IPFS_GATEWAY_BASE:-http://127.0.0.1:5080/ipfs/}"
-IPFS_LOCAL_GATEWAY_BASE="${IPFS_LOCAL_GATEWAY_BASE:-http://127.0.0.1:5080/ipfs/}"
 HEALTH_PEER_PROBE_MODE="${OAK_HEALTH_PEER_PROBE_MODE:-http}"
 # 1 MiB socket buffers and receive window (macOS allows up to kern.ipc.maxsockbuf, 8 MiB). Aeron refuses
 # to start when SO_RCVBUF is smaller than the initial window, so keep the window <= the receive buffer.
@@ -225,57 +222,6 @@ backpressure_timeout_ms=${CONSENSUS_BACKPRESSURE_TIMEOUT_MS}
 backpressure_park_nanos=1000000
 EOF
     echo "$cfg_path"
-}
-
-ipfs_api_http_from_endpoint() {
-    local endpoint="$1"
-    if [[ "$endpoint" =~ ^https?:// ]]; then
-        echo "$endpoint"
-        return 0
-    fi
-    if [[ "$endpoint" =~ ^/ip4/([^/]+)/tcp/([0-9]+)$ ]]; then
-        echo "http://${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"
-        return 0
-    fi
-    return 1
-}
-
-ipfs_api_is_ready() {
-    local base="$1"
-    curl -sS -X POST --max-time 2 "$base/api/v0/version" >/dev/null 2>&1 || \
-        curl -sS -X POST --max-time 2 "$base/api/v0/id" >/dev/null 2>&1
-}
-
-ensure_ipfs_ready_for_blobstore() {
-    [ "$BLOBSTORE_TYPE" = "ipfs" ] || return 0
-
-    local primary=""
-    local fallback=""
-    if primary="$(ipfs_api_http_from_endpoint "$IPFS_API_ENDPOINT")"; then
-        :
-    else
-        primary="http://127.0.0.1:5001"
-    fi
-
-    if [ "$primary" = "http://127.0.0.1:5001" ]; then
-        fallback="http://localhost:5001"
-    elif [ "$primary" = "http://localhost:5001" ]; then
-        fallback="http://127.0.0.1:5001"
-    fi
-
-    if ipfs_api_is_ready "$primary"; then
-        return 0
-    fi
-    if [ -n "$fallback" ] && ipfs_api_is_ready "$fallback"; then
-        return 0
-    fi
-
-    echo "❌ ERROR: IPFS API unavailable for blobstore startup"
-    echo "   endpoint: $IPFS_API_ENDPOINT"
-    echo "   checked:  $primary${fallback:+ and $fallback}"
-    echo "   Fix: start IPFS daemon before launching validator"
-    echo "   cmd: ipfs daemon"
-    return 1
 }
 
 # Build list of peer URLs from cluster size and node id
@@ -351,6 +297,7 @@ echo "Queue Tuning (target): persistence.enabled=$PROPOSAL_PERSISTENCE_ENABLED, 
 echo "Aeron Max Concurrent Sessions: $OAK_CLUSTER_MAX_CONCURRENT_SESSIONS"
 echo "Queue Tuning JVM fallback: $QUEUE_TUNING_SYSTEM_PROP_FALLBACK"
 echo "Peer Probe Mode: $HEALTH_PEER_PROBE_MODE"
+echo "Blob Storage: $(oak_blob_describe)"
 if [ -n "$EXTRA_JAVA_OPTS" ]; then
     echo "Extra JVM Opts: $EXTRA_JAVA_OPTS"
 fi
@@ -374,7 +321,9 @@ fi
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
-if ! ensure_ipfs_ready_for_blobstore; then
+# The validator reads OAK_BLOB_* (and the AWS SDK's AWS_*) from the environment it inherits:
+# no blob setting is passed as a -D option, so no secret shows up in ps.
+if ! oak_blob_require || ! oak_blob_refuse_secret_java_opts "$EXTRA_JAVA_OPTS"; then
     exit 1
 fi
 
@@ -435,10 +384,6 @@ exec java \
   -Daeron.socket.so_rcvbuf="$AERON_SOCKET_RCVBUF" \
   -Daeron.rcv.initial.window.length="$AERON_RCV_INITIAL_WINDOW" \
   -Dwallet.keystore.path="$STORE_DIR/validator-keystore.properties" \
-  -Dblobstore.type="$BLOBSTORE_TYPE" \
-  -Dipfs.api.endpoint="$IPFS_API_ENDPOINT" \
-  -Dipfs.gateway.base="$IPFS_GATEWAY_BASE" \
-  -Dipfs.local.gateway.base="$IPFS_LOCAL_GATEWAY_BASE" \
   -Doak.health.peerProbeMode="$HEALTH_PEER_PROBE_MODE" \
   $queue_tuning_jvm_args \
   $rate_limit_jvm_args \

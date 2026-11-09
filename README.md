@@ -112,12 +112,21 @@ Stopping or restarting a member that would leave fewer than a majority running a
 
 The console never signals processes itself: every action is one of the lifecycle scripts, which stay usable directly for recovery. Use `--once` (or a non-interactive stdout) for a plain status snapshot, and `--runtime-root PATH` to point at another runtime root. Resizing between 3 and 5 members is deliberately not offered here: Aeron membership is static, so resizing means a fresh re-form.
 
+## Validator blob storage
+
+Local validators (mock and Sepolia) store binaries in a real cloud dev bucket: AWS S3, Cloudflare R2
+(S3-compatible) or Azure Blob, one bucket/container per cluster. Set `OAK_BLOB_BACKEND` (`aws` or
+`azure`, no default) and its settings in your own shell; every secret (access keys, connection
+strings) stays in your environment and is never passed as a `-D` flag, written to a launch record or
+printed. The lifecycle scripts refuse to start with the names of any missing variables. Profiles and
+per-cluster overrides: `modes/mock/validators/README.md`, "Cloud blob storage".
+
 ## Layout
 
 - `fixtures/binaries/`
   - Shared binary payloads for validator tests and load harnesses.
 - `modes/mock/`
-  - Local validator lifecycle and IPFS daemon workflows.
+  - Local validator lifecycle (binaries in a cloud dev bucket: AWS S3, Cloudflare R2 or Azure Blob).
   - Load-test harness for local consensus validation.
   - Intentionally excludes Sling starter, EDS site, and SDK build orchestration.
 - `modes/sepolia/`

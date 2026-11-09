@@ -66,7 +66,7 @@ Use one three-member cluster only:
 
 - validator HTTP: `8090`, `8092`, `8094`;
 - Aeron base port: `9000`;
-- one local IPFS daemon;
+- one cloud dev bucket/container per cluster (AWS S3, Cloudflare R2 or Azure Blob);
 - no simultaneous 3x2, 3x3, 5x3, or 5x3x3 campaign.
 
 The preferred disposable runtime root is:
@@ -158,7 +158,7 @@ Record:
 - runtime root, ports, PIDs, process start times;
 - Git HEAD and dirty state for `jackrabbit-oak` and `oak-chain-infra`;
 - JAR path, SHA-256, size, mtime, manifest, and source commit if available;
-- Java, macOS, hardware/RAM, IPFS versions;
+- Java, macOS, hardware/RAM versions, and the blob backend and bucket/container (never credentials);
 - sanitized JVM arguments and environment;
 - `/v1/config/osgi`, `/sources`, `/delta`, `/coverage` from every node;
 - resource limits and abort thresholds;
@@ -214,7 +214,7 @@ Record distributions as well as hard pass/fail. Until product SLOs are adopted, 
 | ID | Risk | Preconditions and action | Required assertions | Budget/deadline |
 |---|---|---|---|---|
 | P0-01 Artifact provenance | A | Capture repos, JAR, process, runtime root, effective config | JAR/process/root identity complete; dirty files listed; no secret material | 2 min |
-| P0-02 Process/topology map | A | Map PIDs, ports, Aeron dirs, stores, IPFS, OPS | Exactly 3 validator PIDs and expected listeners; no PID reuse ambiguity | 2 min |
+| P0-02 Process/topology map | A | Map PIDs, ports, Aeron dirs, stores, blob store, OPS | Exactly 3 validator PIDs and expected listeners; no PID reuse ambiguity | 2 min |
 | P0-03 Leader/quorum parity | A | Sample all health/consensus/Aeron surfaces together | Exactly one leader; all agree on leader URL, 3 members, quorum 2, reachable 3 | 60 s |
 | P0-04 Observability contract | A | Compare JSON APIs, OPS, Prometheus, process and filesystem | Required fields present; contradictions classified; missing is UNKNOWN | 60 s |
 | P0-05 Idle quietness | A | Observe a fault-free, write-free window | No elections/process exits; queues remain zero; bounded CPU/RSS/log slopes | 30 min |
@@ -248,7 +248,7 @@ Use one disposable namespace, one client, and at most 50 operations.
 | F1-03 Redirect contract | B | Submit a write to each follower | 307/wrong-leader and correct Location; no duplicate operation | 2 attempts |
 | F1-04 Rejections/no mutation | B | Low-rate malformed, unauthorized, wrong-owner requests | Expected 4xx/503; no operation/mutation/counter false increment | ≤20 attempts |
 | F1-05 Duplicate proposal ID | B | Replay same proposal before/after terminal state | One logical effect or deterministic duplicate rejection; never two effects | 3 attempts |
-| F1-06 Small binary/IPFS | B | Existing small fixture only | COMMITTED metadata on all nodes; pin/retrieval succeeds; SHA-256 identical | 1 binary |
+| F1-06 Small binary | B | Existing small fixture only | COMMITTED metadata on all nodes; signed download-url read-back succeeds; SHA-256 identical | 1 binary |
 
 ### Phase 2 — ordering, linearizability, and convergence
 
@@ -356,7 +356,7 @@ Required assertions:
 
 Live HTTP tests remain low rate and bounded. Raw Aeron frame/message fuzzing belongs in unit/embedded tests, not the laptop cluster.
 
-Required live matrix includes malformed wallet, signature, transaction hash, proposal ID, organization, ownership, duplicate ID, follower redirect, unknown leader, no quorum, ambiguous binary source, invalid CID policy, and CID service unavailable.
+Required live matrix includes malformed wallet, signature, transaction hash, proposal ID, organization, ownership, duplicate ID, follower redirect, unknown leader, no quorum, malformed binary payload, and blob store unavailable.
 
 Fixed-seed protocol tests include short header, invalid block length, unknown template, missing fields, stale term, malformed batch, missing durability/GC/transaction fields, and ≤64 KiB frame corpus. Invalid input must never invoke application callbacks or escape as an uncaught exception.
 
@@ -383,7 +383,7 @@ Rules:
 - stable UTF-8 and escaping;
 - sorted child/property names;
 - preserve property type and array order;
-- exact binary/CID metadata representation;
+- exact binary/blob-id metadata representation;
 - no timestamps added by the exporter;
 - traversal failure is UNKNOWN/failure, not an omitted subtree;
 - hash both canonical JSON and raw per-node export.
@@ -413,7 +413,7 @@ Shell may orchestrate processes, but JSON handling, histories, and assertions sh
 | `smoke/validator-api-smoke.sh` | Diagnostic only until strict failures propagate nonzero |
 | `surfaces/proposal-surfaces-single-cluster.sh` | Useful bounded base, but destructive by default and incomplete operation/model reconciliation |
 | stability Aeron scripts | Reuse fault mechanics; add assertion ledger, terminal reconciliation, and full digest |
-| `integration/test-binary-upload.sh` | Reuse flow only after checksum/pin/retrieval false-green paths are fixed |
+| `integration/test-binary-upload.sh` | Reuse flow: it now fails on a sha256 mismatch of the download-url read-back; still one validator, not all-node reconciliation |
 | load harness | Reuse generator only; HTTP 200/202 is not success without terminal reconciliation |
 | benchmark gate | Performance diagnostic; not a consensus correctness gate |
 | draft pause/rejoin scripts | Exploratory, never formal gates while generator failure is ignored |

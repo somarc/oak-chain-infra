@@ -7,8 +7,15 @@
 #
 # The root is passed to the validators inside EXTRA_JAVA_OPTS (-Doak.federation.directoryFile=…),
 # which run-validator-node.sh word-splits, so it must be an absolute path without whitespace.
+#
+# Blob storage: each federation cluster has its own bucket/container (FED_3X2_A_BLOB_* and
+# FED_3X2_B_BLOB_*, mapped by config/fed-3x2-cluster-{a,b}.env), distinct from each other and from
+# the store in your shell's OAK_BLOB_* (the long-lived cluster's). Backend and credentials are shared.
 
 FED_3X2_DEFAULT_ROOT_SUFFIX="oak-chain-federation/3x2"
+
+# shellcheck source=blob-storage.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/blob-storage.sh"
 
 # Physical form of a path that may not exist yet: resolve the nearest existing ancestor.
 fed_3x2_physical_path() {
@@ -108,7 +115,7 @@ fed_3x2_require_cluster_root() {
   fed_3x2_require_safe_root "$actual"
 }
 
-# fed_3x2_load_cluster_env CONFIG_DIR LABEL: source mock.env, ipfs.env and fed-3x2-cluster-LABEL.env
+# fed_3x2_load_cluster_env CONFIG_DIR LABEL: source mock.env and fed-3x2-cluster-LABEL.env
 # with auto-export (as the 3x2 wrappers do), then verify that every path the lifecycle scripts will
 # act on lies under the federation root. Returns 1 on any refusal; call it in a subshell.
 fed_3x2_load_cluster_env() {
@@ -118,7 +125,7 @@ fed_3x2_load_cluster_env() {
     *) echo "❌ Unknown federation cluster '$label' (expected a or b)" >&2; return 1 ;;
   esac
   set -a
-  for cfg in "$config_dir/mock.env" "$config_dir/ipfs.env" "$config_dir/fed-3x2-cluster-$label.env"; do
+  for cfg in "$config_dir/mock.env" "$config_dir/fed-3x2-cluster-$label.env"; do
     if [ ! -f "$cfg" ]; then
       set +a
       echo "❌ Missing config file: $cfg" >&2
@@ -137,6 +144,43 @@ fed_3x2_load_cluster_env() {
     return 1
   fi
   return 0
+}
+
+# fed_3x2_require_blob_stores CONFIG_DIR: both clusters' blob stores are configured, set through their
+# own overrides, and distinct from each other and from the shell's OAK_BLOB_* store. Names variables
+# only. Run it from the shell the topology is started from (before any pack is sourced).
+fed_3x2_require_blob_stores() {
+  local config_dir="$1" label upper var override missing="" facts id name base_id base_name
+  local -a entries=()
+  case "${OAK_BLOB_BACKEND:-}" in
+    aws) var="BLOB_AWS_BUCKET" ;;
+    azure) var="BLOB_AZURE_CONTAINER" ;;
+    *) oak_blob_require; return 1 ;;
+  esac
+  for upper in A B; do
+    override="FED_3X2_${upper}_${var}"
+    [ -n "${!override:-}" ] || missing="$missing $override"
+  done
+  if [ -n "$missing" ]; then
+    oak_blob_say "❌ Federation 3x2 needs a blob store per cluster. Missing:$missing"
+    oak_blob_say "   Each cluster gets its own ${var#BLOB_} (never the one of your shell's OAK_BLOB_* store)."
+    return 1
+  fi
+  for label in a b; do
+    facts="$(
+      fed_3x2_load_cluster_env "$config_dir" "$label" || exit 1
+      oak_blob_require || exit 1
+      printf '%s\t%s\n' "$(oak_blob_identity)" "$(oak_blob_store_name)"
+    )" || return 1
+    IFS=$'\t' read -r id name <<<"$facts"
+    entries+=("federation cluster $label" "$id" "$name")
+  done
+  if [ -n "${OAK_BLOB_AWS_BUCKET:-}${OAK_BLOB_AZURE_CONTAINER:-}" ]; then
+    base_id="$(oak_blob_identity)"
+    base_name="$(oak_blob_store_name)"
+    entries+=("your shell's OAK_BLOB_* store" "$base_id" "$base_name")
+  fi
+  oak_blob_require_distinct "${entries[@]}"
 }
 
 # fed_3x2_require_jar: OAK_CONSENSUS_JAR must name an existing jar by absolute path.

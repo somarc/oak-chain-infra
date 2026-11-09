@@ -6,7 +6,7 @@ TESTS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$TESTS_DIR/../lifecycle"
 CONFIG_DIR="$TESTS_DIR/../config"
 OAK_ROOT="$(cd "$TESTS_DIR/../../../../.." && pwd)"
-BASE_CONFIGS=("$CONFIG_DIR/mock.env" "$CONFIG_DIR/ipfs.env")
+BASE_CONFIGS=("$CONFIG_DIR/mock.env")
 CLUSTER_CONFIG="${CLUSTER_CONFIG:-$CONFIG_DIR/single-cluster-3.env}"
 
 START_CLUSTER="${START_CLUSTER:-true}"
@@ -27,9 +27,6 @@ ARTIFACT_ROOT="${ARTIFACT_ROOT:-/tmp/oak-proposal-surfaces-single-cluster-artifa
 RUN_LOG="${ARTIFACT_ROOT}/run.log"
 ORG_NAMESPACE_SUFFIX="${ORG_NAMESPACE_SUFFIX:-}"
 
-export AUTO_START_IPFS="${AUTO_START_IPFS:-true}"
-export IPFS_API_HTTP="${IPFS_API_HTTP:-http://127.0.0.1:5001}"
-export IPFS_READY_TIMEOUT_SECONDS="${IPFS_READY_TIMEOUT_SECONDS:-30}"
 
 PRIMARY_WALLET="${PRIMARY_WALLET:-}"
 SECONDARY_WALLET="${SECONDARY_WALLET:-}"
@@ -72,7 +69,7 @@ Environment:
   WRITE_COUNT_PER_ORG=72
   ARTIFACT_ROOT=/path/to/output
   RUN_STABILITY_SUITE=true|false
-  AUTO_START_IPFS=true|false
+  OAK_BLOB_BACKEND=aws|azure (required by start-cluster.sh; see validators/README.md)
 EOF
 }
 
@@ -506,7 +503,7 @@ log "Write count per org: ${WRITE_COUNT_PER_ORG}"
 log "Proposal wallets: primary=${PRIMARY_WALLET} secondary=${SECONDARY_WALLET}"
 log "Organization namespace suffix: ${ORG_NAMESPACE_SUFFIX:-<none>}"
 log "HTTP idle settle: ${HTTP_IDLE_SETTLE_SECONDS}s"
-log "IPFS policy: AUTO_START_IPFS=${AUTO_START_IPFS} API=${IPFS_API_HTTP} timeout=${IPFS_READY_TIMEOUT_SECONDS}s"
+log "Blob storage: OAK_BLOB_BACKEND=${OAK_BLOB_BACKEND:-<unset>} (checked by start-cluster.sh)"
 
 if [ "$START_CLUSTER" = "true" ]; then
   if [ "$START_CLUSTER_ARGS" != "${START_CLUSTER_ARGS/--build/}" ]; then

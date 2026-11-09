@@ -12,8 +12,7 @@
 #
 # Ownership (same rule as lifecycle/member.sh): a process belongs to ROOT when its command
 # line names ROOT/validator- (every validator is launched with --store ROOT/validator-N), or
-# its pid is recorded in a pid file under ROOT's PID_DIR (OPS proxy, caffeinate, watchdog;
-# the shared IPFS daemon's pid file is ignored).
+# its pid is recorded in a pid file under ROOT's PID_DIR (OPS proxy, caffeinate, watchdog).
 #
 # Lives in lifecycle/lib because lifecycle owns the runtime-root contract (launch record,
 # member.sh) and is self-contained; tests/ and load-tests/ source it by relative path.
@@ -89,7 +88,9 @@ oak_guard_pid_owned() {
   if [ -n "$pid_dir" ] && [ -d "$pid_dir" ]; then
     for f in "$pid_dir"/*.pid; do
       [ -f "$f" ] || continue
-      case "${f##*/}" in ipfs*) continue ;; esac  # shared IPFS daemon is never a cluster port holder
+      # Older pid dirs may still hold the pid file of the removed local blob daemon (ipfs-daemon.pid);
+      # its pid may have been reused by an unrelated process, so it never proves ownership.
+      case "${f##*/}" in ipfs*) continue ;; esac
       [ "$(tr -d '[:space:]' < "$f" 2>/dev/null)" = "$pid" ] && return 0
     done
   fi
@@ -144,28 +145,7 @@ oak_guard_require_owned_ports() {
   printf '%s\n' "$foreign" | sed 's/^/     :/' >&2
   oak_guard_say "   They probably belong to a cluster launched under another CLUSTER_RUNTIME_ROOT."
   oak_guard_say "   Stop that cluster from its own root, or bind this run to different ports."
-  oak_guard_ipfs_hint "$foreign"
   return 1
-}
-
-# Explain a cluster port held by the IPFS daemon: an old ~/.ipfs repo serves its gateway on 8099,
-# validator-4's second HTTP port in a 5-member cluster on base 8090 (lib/ipfs-gateway.sh).
-oak_guard_ipfs_hint() {
-  local port pid cmd gateway_port
-  while read -r port pid cmd; do
-    case " $cmd" in
-      *[/\ ]ipfs\ daemon* | *[/\ ]kubo\ daemon*) ;;
-      *) continue ;;
-    esac
-    gateway_port="$(oak_guard_url_port "${IPFS_LOCAL_GATEWAY_BASE:-http://127.0.0.1:5080/ipfs/}")"
-    oak_guard_say "   Port $port is held by the IPFS daemon (pid $pid), most likely its gateway (Addresses.Gateway)."
-    oak_guard_say "   Validator ports must not overlap it. With the validators and the daemon stopped, run:"
-    oak_guard_say "     ipfs config Addresses.Gateway /ip4/127.0.0.1/tcp/${gateway_port}"
-    oak_guard_say "   then restart the daemon (see TROUBLESHOOTING.md, IPFS gateway on a validator port)."
-    return 0
-  done <<EOF
-$1
-EOF
 }
 
 # Class D gate for --fresh: disposable root, and every cluster port free or owned by ROOT.

@@ -190,7 +190,11 @@ test('campaign definitions are well-formed and name known scenarios', async () =
 
 async function runOneWrite(cluster, campaign = 'f1-one-write', options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'oak-harness-run-'));
-  const env = { CLUSTER_RUNTIME_ROOT: root, HOME: os.homedir(), OAK_VALIDATOR_HTTP_BASE_PORT: '8090', OPS_PROXY_PORT: '7' };
+  const env = {
+    CLUSTER_RUNTIME_ROOT: root, HOME: os.homedir(), OAK_VALIDATOR_HTTP_BASE_PORT: '8090', OPS_PROXY_PORT: '7',
+    OAK_BLOB_BACKEND: 'azure', OAK_BLOB_AZURE_CONTAINER: 'dev-container',
+    OAK_BLOB_AZURE_CONNECTION_STRING: 'DefaultEndpointsProtocol=https;AccountName=dev;AccountKey=c2VrcmV0',
+  };
   try {
     const result = await runCampaign(campaign, { 'allow-class': 'B', ...options }, { env, fetchImpl: cluster.fetchImpl, repoRoot });
     const tsv = await readFile(path.join(result.dir, 'assertions.tsv'), 'utf8');
@@ -213,6 +217,8 @@ test('F1-01 passes end to end against a faithful, deterministic cluster', async 
   assert.equal(manifest.target.isLegacyRoot, false);
   assert.ok(manifest.provenance.repos.oakChainInfra.head, 'records the infra HEAD');
   assert.equal(JSON.stringify(manifest.provenance.environment).includes('TOKEN'), false);
+  assert.equal(manifest.provenance.environment.OAK_BLOB_BACKEND, 'azure', 'the blob store is part of the provenance');
+  assert.equal(JSON.stringify(manifest.provenance.environment).includes('c2VrcmV0'), false, 'a connection string never reaches the evidence');
 });
 
 test('F1-01 fails on server-side truncation and on per-node apply timestamps', async () => {

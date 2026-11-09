@@ -6,7 +6,7 @@ TESTS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$TESTS_DIR/../lifecycle"
 CONFIG_DIR="$TESTS_DIR/../config"
 OAK_ROOT="$(cd "$TESTS_DIR/../../../../.." && pwd)"
-BASE_CONFIGS=("$CONFIG_DIR/mock.env" "$CONFIG_DIR/ipfs.env")
+BASE_CONFIGS=("$CONFIG_DIR/mock.env")
 CLUSTER_A_CONFIG="${CLUSTER_A_CONFIG:-$CONFIG_DIR/3x2-cluster-a.env}"
 CLUSTER_B_CONFIG="${CLUSTER_B_CONFIG:-$CONFIG_DIR/3x2-cluster-b.env}"
 
@@ -28,13 +28,6 @@ RUN_TS="$(date +%Y%m%d-%H%M%S)"
 ARTIFACT_ROOT="${ARTIFACT_ROOT:-/tmp/oak-proposal-surfaces-3x2-artifacts}"
 RUN_LOG="${ARTIFACT_ROOT}/run.log"
 
-# Defer IPFS lifecycle behavior to the cluster launcher. It will:
-# - reuse an already-running host daemon when available
-# - auto-start a daemon only when AUTO_START_IPFS=true and the API is unavailable
-# - wait for API readiness before validator startup
-export AUTO_START_IPFS="${AUTO_START_IPFS:-true}"
-export IPFS_API_HTTP="${IPFS_API_HTTP:-http://127.0.0.1:5001}"
-export IPFS_READY_TIMEOUT_SECONDS="${IPFS_READY_TIMEOUT_SECONDS:-30}"
 
 WALLET_A="${WALLET_A:-0x1100000000000000000000000000000000000000}"
 WALLET_B="${WALLET_B:-0x8800000000000000000000000000000000000000}"
@@ -96,9 +89,8 @@ Environment:
   RATE_LIMIT_RETRY_FALLBACK_SECONDS=2
   NO_QUORUM_RETRY_MAX=15          retry transient 503 no_quorum during induced recovery
   NO_QUORUM_RETRY_DELAY_SECONDS=2
-  AUTO_START_IPFS=true|false       defer to start-cluster.sh (default true)
-  IPFS_API_HTTP=http://127.0.0.1:5001
-  IPFS_READY_TIMEOUT_SECONDS=30
+  OAK_BLOB_BACKEND=aws|azure       required by start-cluster.sh, with its settings (validators/README.md)
+  CLUSTER_B_BLOB_AWS_BUCKET        cluster B's own bucket (or CLUSTER_B_BLOB_AZURE_CONTAINER)
 EOF
 }
 
@@ -732,7 +724,7 @@ log "Write count per org: ${WRITE_COUNT_PER_ORG}"
 log "Proposal wallets: A=${WALLET_A} B=${WALLET_B}"
 log "Baseline smoke wallets: A=${SMOKE_WALLET_A} B=${SMOKE_WALLET_B}"
 log "HTTP idle settle: ${HTTP_IDLE_SETTLE_SECONDS}s"
-log "IPFS policy: AUTO_START_IPFS=${AUTO_START_IPFS} API=${IPFS_API_HTTP} timeout=${IPFS_READY_TIMEOUT_SECONDS}s"
+log "Blob storage: OAK_BLOB_BACKEND=${OAK_BLOB_BACKEND:-<unset>} (checked by start-cluster.sh)"
 
 if [ "$START_3X2" = "true" ]; then
   if [ "$START_3X2_ARGS" != "${START_3X2_ARGS/--build/}" ]; then

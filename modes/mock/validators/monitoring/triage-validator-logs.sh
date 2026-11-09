@@ -58,7 +58,8 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 # Patterns aligned to recent production-style failure modes.
-PATTERN_IPFS='Failed to initialize IPFS BlobStore|Couldn.t connect to IPFS daemon|DataStoreException.*IPFS'
+# Cloud blob store (AWS S3 / Cloudflare R2 / Azure Blob): startup, credential and bucket/container errors.
+PATTERN_BLOB='Failed to initialize .*[Bb]lob[Ss]tore|DataStoreException|S3Exception|SdkClientException|NoSuchBucket|AccessDenied|BlobStorageException|ContainerNotFound|AuthenticationFailed|OAK_BLOB_[A-Z_]+ (is )?(missing|required)'
 PATTERN_STANDBY='StandbyClientSync|Connection refused: /127\.0\.0\.1:8091|SegmentNotFoundException'
 PATTERN_AERON='Failed to connect to Aeron cluster|cluster connect timeout|AeronException|MediaDriver.*crash|Back pressure|concurrent session limit|owned_session_timeout|keepalive_failed|service_loop_error|send failure for|not connected for'
 PATTERN_RATE='Rate limit exceeded|429 Too Many Requests'
@@ -84,9 +85,9 @@ emit_section() {
   echo "Tail window per log: $SINCE_LINES lines"
 
   emit_section "Per-Node Summary"
-  printf "%-10s %-6s %-8s %-8s %-8s %-8s %-8s %-8s %-8s\n" "node" "exists" "ipfs" "standby" "aeron" "rate" "queue" "fatal" "ops404"
+  printf "%-10s %-6s %-8s %-8s %-8s %-8s %-8s %-8s %-8s\n" "node" "exists" "blob" "standby" "aeron" "rate" "queue" "fatal" "ops404"
 
-  total_ipfs=0
+  total_blob=0
   total_standby=0
   total_aeron=0
   total_rate=0
@@ -102,7 +103,7 @@ emit_section() {
       tail -n "$SINCE_LINES" "$src" > "$tail_file"
       exists="yes"
 
-      c_ipfs=$(count_matches "$PATTERN_IPFS" "$tail_file")
+      c_blob=$(count_matches "$PATTERN_BLOB" "$tail_file")
       c_standby=$(count_matches "$PATTERN_STANDBY" "$tail_file")
       c_aeron=$(count_matches "$PATTERN_AERON" "$tail_file")
       c_rate=$(count_matches "$PATTERN_RATE" "$tail_file")
@@ -110,7 +111,7 @@ emit_section() {
       c_fatal=$(count_matches "$PATTERN_FATAL" "$tail_file")
       c_ops404=$(count_matches "$PATTERN_404_OPS" "$tail_file")
 
-      total_ipfs=$((total_ipfs + c_ipfs))
+      total_blob=$((total_blob + c_blob))
       total_standby=$((total_standby + c_standby))
       total_aeron=$((total_aeron + c_aeron))
       total_rate=$((total_rate + c_rate))
@@ -119,7 +120,7 @@ emit_section() {
       total_ops404=$((total_ops404 + c_ops404))
     else
       exists="no"
-      c_ipfs=0
+      c_blob=0
       c_standby=0
       c_aeron=0
       c_rate=0
@@ -129,11 +130,11 @@ emit_section() {
     fi
 
     printf "%-10s %-6s %-8s %-8s %-8s %-8s %-8s %-8s %-8s\n" \
-      "validator-$node" "$exists" "$c_ipfs" "$c_standby" "$c_aeron" "$c_rate" "$c_queue" "$c_fatal" "$c_ops404"
+      "validator-$node" "$exists" "$c_blob" "$c_standby" "$c_aeron" "$c_rate" "$c_queue" "$c_fatal" "$c_ops404"
   done
 
   emit_section "Cluster Totals"
-  echo "ipfs_failures=$total_ipfs"
+  echo "blob_store_failures=$total_blob"
   echo "standby_mismatch=$total_standby"
   echo "aeron_connectivity=$total_aeron"
   echo "rate_limit_events=$total_rate"
@@ -142,8 +143,8 @@ emit_section() {
   echo "ops_snapshot_404=$total_ops404"
 
   emit_section "Quick Verdict"
-  if [ "$total_ipfs" -gt 0 ]; then
-    echo "- IPFS startup/availability issues detected."
+  if [ "$total_blob" -gt 0 ]; then
+    echo "- Blob store (S3/R2/Azure) startup, credential or bucket/container issues detected."
   fi
   if [ "$total_standby" -gt 0 ]; then
     echo "- Legacy standby/bootstrap mismatch signatures detected (8091 loop)."
@@ -157,13 +158,13 @@ emit_section() {
   if [ "$total_queue" -gt 0 ]; then
     echo "- Queue/backpressure stress observed."
   fi
-  if [ "$total_fatal" -eq 0 ] && [ "$total_ipfs" -eq 0 ] && [ "$total_standby" -eq 0 ] && [ "$total_aeron" -eq 0 ]; then
+  if [ "$total_fatal" -eq 0 ] && [ "$total_blob" -eq 0 ] && [ "$total_standby" -eq 0 ] && [ "$total_aeron" -eq 0 ]; then
     echo "- No critical signatures detected in the inspected window."
   fi
 
   emit_section "Top Error Snippets (last 5 per class)"
   classes=(
-    "IPFS|$PATTERN_IPFS"
+    "BLOB|$PATTERN_BLOB"
     "STANDBY|$PATTERN_STANDBY"
     "AERON|$PATTERN_AERON"
     "RATE|$PATTERN_RATE"

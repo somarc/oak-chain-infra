@@ -58,7 +58,7 @@ oak-chain mock campaign suite rebaseline --runtime-root ~/oak-chain-charter/reba
 R=~/oak-chain-charter/rebaseline
 CLUSTER_RUNTIME_ROOT=$R PID_DIR=$R/pids LOG_DIR=$R/logs CLUSTER_WALLET_FILE=$R/cluster-keystore.properties \
 AERON_DIR_BASE=$R/aeron-media OAK_CLUSTER_NAME=charter-rebaseline OAK_VALIDATOR_HTTP_BASE_PORT=8490 \
-AERON_CLUSTER_BASE_PORT=9400 OPS_PROXY_PORT=8798 AUTO_START_IPFS=false \
+AERON_CLUSTER_BASE_PORT=9400 OPS_PROXY_PORT=8798 \
 OAK_CONSENSUS_JAR=/abs/path/oak-segment-consensus-<commit>.jar \
   modes/mock/validators/lifecycle/start-cluster.sh --fresh --no-watchdog --no-load-observer --wait-seconds 180
 ```

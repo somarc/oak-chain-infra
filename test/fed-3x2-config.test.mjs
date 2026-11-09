@@ -14,11 +14,11 @@ const lifecycleDir = path.join(repoRoot, 'modes/mock/validators/lifecycle');
 
 const VARS = ['FED_3X2_ROOT', 'CLUSTER_RUNTIME_ROOT', 'PID_DIR', 'LOG_DIR', 'AERON_DIR_BASE', 'CLUSTER_WALLET_FILE', 'OAK_CLUSTER_NAME',
   'OAK_CLUSTER_SIZE', 'OAK_VALIDATOR_HTTP_BASE_PORT', 'OAK_VALIDATOR_HTTP_PORT_STEP', 'AERON_CLUSTER_BASE_PORT', 'OPS_PROXY_PORT',
-  'EXTRA_JAVA_OPTS', 'FED_3X2_DIRECTORY_FILE', 'FED_3X2_ENTERPRISE_ID', 'AUTO_START_IPFS'];
+  'EXTRA_JAVA_OPTS', 'FED_3X2_DIRECTORY_FILE', 'FED_3X2_ENTERPRISE_ID', 'OAK_BLOB_AWS_BUCKET', 'OAK_BLOB_AZURE_CONTAINER'];
 
-// Source mock.env, ipfs.env and one cluster file exactly as the wrappers do; print the result as JSON.
+// Source mock.env and one cluster file exactly as the wrappers do; print the result as JSON.
 function loadPack(file, env) {
-  const script = `set -euo pipefail; set -a; source "$1/mock.env"; source "$1/ipfs.env"; source "$1/$2"; set +a
+  const script = `set -euo pipefail; set -a; source "$1/mock.env"; source "$1/$2"; set +a
 node -e 'const o={}; for (const k of process.argv.slice(1)) o[k]=process.env[k]; console.log(JSON.stringify(o))' ${VARS.join(' ')}`;
   const result = spawnSync('bash', ['-c', script, 'pack', configDir, file], { encoding: 'utf8', env });
   return { ...result, vars: result.status === 0 ? JSON.parse(result.stdout) : null };
@@ -43,9 +43,9 @@ function ports(vars) {
 }
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
-// The long-lived user cluster (HTTP 8090-8095 + standby, OPS 8787, Aeron 9000-9206), the shared IPFS
-// daemon (5001 API, 5080 gateway) and the usual local services.
-const RESERVED = new Set([...range(8090, 8095), 8787, ...range(9000, 9206), 5001, 5080, 8080, 8081, 8088, 8099]);
+// The long-lived user cluster (HTTP 8090-8095 + standby, OPS 8787, Aeron 9000-9206) and the usual
+// local services.
+const RESERVED = new Set([...range(8090, 8095), 8787, ...range(9000, 9206), 8080, 8081, 8088, 8099]);
 
 test('fed-3x2 cluster ports never overlap each other, the 3x2 pack, or the reserved local ports', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'oak-fed-pack-'));
@@ -94,7 +94,6 @@ test('fed-3x2 roots live under the federation root, outside $HOME/oak-chain, and
       assert.match(vars.EXTRA_JAVA_OPTS, /-Doak\.federation\.mode=mock -Doak\.federation\.registry=static /);
       assert.ok(vars.EXTRA_JAVA_OPTS.includes(`-Doak.federation.directoryFile=${fedRoot}/directory.json`));
       assert.match(vars.EXTRA_JAVA_OPTS, /-Doak\.federation\.pollMs=2000$/);
-      assert.equal(vars.AUTO_START_IPFS, 'false', 'never starts the shared IPFS daemon');
     }
     assert.equal(a.FED_3X2_DIRECTORY_FILE, b.FED_3X2_DIRECTORY_FILE);
     assert.equal(a.FED_3X2_ENTERPRISE_ID, `0x${'a1'.repeat(32)}`);
@@ -153,6 +152,69 @@ test('fed_3x2_load_cluster_env keeps every lifecycle path under the federation r
     const refused = run({ FED_3X2_ROOT: path.join(home, 'oak-chain/x') });
     assert.notEqual(refused.status, 0);
     assert.equal(refused.stdout, '', 'nothing is printed (nor run) after a refusal');
+  } finally {
+    await rm(home, { force: true, recursive: true });
+  }
+});
+
+test('fed-3x2 clusters take their bucket/container only from their own overrides', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'oak-fed-pack-'));
+  try {
+    const shell = { OAK_BLOB_AWS_BUCKET: 'live-bucket', OAK_BLOB_AZURE_CONTAINER: 'live-container' };
+    const bare = loadPack('fed-3x2-cluster-a.env', cleanEnv(home, shell)).vars;
+    assert.equal(bare.OAK_BLOB_AWS_BUCKET, '', 'never falls back to the long-lived cluster\'s bucket');
+    assert.equal(bare.OAK_BLOB_AZURE_CONTAINER, '');
+    const overrides = {
+      ...shell,
+      FED_3X2_A_BLOB_AWS_BUCKET: 'fed-a', FED_3X2_A_BLOB_AZURE_CONTAINER: 'fed-a-c',
+      FED_3X2_B_BLOB_AWS_BUCKET: 'fed-b', FED_3X2_B_BLOB_AZURE_CONTAINER: 'fed-b-c',
+    };
+    const a = loadPack('fed-3x2-cluster-a.env', cleanEnv(home, overrides)).vars;
+    const b = loadPack('fed-3x2-cluster-b.env', cleanEnv(home, overrides)).vars;
+    assert.deepEqual([a.OAK_BLOB_AWS_BUCKET, a.OAK_BLOB_AZURE_CONTAINER], ['fed-a', 'fed-a-c']);
+    assert.deepEqual([b.OAK_BLOB_AWS_BUCKET, b.OAK_BLOB_AZURE_CONTAINER], ['fed-b', 'fed-b-c']);
+  } finally {
+    await rm(home, { force: true, recursive: true });
+  }
+});
+
+test('fed_3x2_require_blob_stores names missing overrides and refuses a shared store', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'oak-fed-pack-'));
+  try {
+    const run = (extra) => spawnSync('bash', ['-c', 'source "$1/lib/fed-3x2.sh"; fed_3x2_require_blob_stores "$2"', 'x', lifecycleDir, configDir], {
+      encoding: 'utf8', env: cleanEnv(home, extra),
+    });
+    const secret = 'c2VjcmV0LWtleQ==';
+    const aws = { OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_SECRET_ACCESS_KEY: secret, OAK_BLOB_AWS_ACCESS_KEY_ID: 'AKIDEXAMPLE' };
+
+    const unset = run({});
+    assert.equal(unset.status, 1);
+    assert.match(unset.stderr, /Missing: OAK_BLOB_BACKEND/);
+
+    const missing = run({ ...aws, FED_3X2_A_BLOB_AWS_BUCKET: 'fed-a' });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /Missing: FED_3X2_B_BLOB_AWS_BUCKET/);
+
+    const same = run({ ...aws, FED_3X2_A_BLOB_AWS_BUCKET: 'fed-x', FED_3X2_B_BLOB_AWS_BUCKET: 'fed-x' });
+    assert.equal(same.status, 1);
+    assert.match(same.stderr, /federation cluster a and federation cluster b resolve to the same blob store \(bucket fed-x\)/);
+
+    const live = run({ ...aws, OAK_BLOB_AWS_BUCKET: 'live', FED_3X2_A_BLOB_AWS_BUCKET: 'live', FED_3X2_B_BLOB_AWS_BUCKET: 'fed-b' });
+    assert.equal(live.status, 1);
+    assert.match(live.stderr, /federation cluster a and your shell's OAK_BLOB_\* store resolve to the same blob store/);
+
+    const ok = run({ ...aws, OAK_BLOB_AWS_BUCKET: 'live', FED_3X2_A_BLOB_AWS_BUCKET: 'fed-a', FED_3X2_B_BLOB_AWS_BUCKET: 'fed-b' });
+    assert.equal(ok.status, 0, ok.stderr);
+
+    const azure = { OAK_BLOB_BACKEND: 'azure', OAK_BLOB_AZURE_CONNECTION_STRING: `AccountName=dev;AccountKey=${secret}` };
+    const azureSame = run({ ...azure, FED_3X2_A_BLOB_AZURE_CONTAINER: 'c', FED_3X2_B_BLOB_AZURE_CONTAINER: 'c' });
+    assert.equal(azureSame.status, 1);
+    assert.match(azureSame.stderr, /resolve to the same blob store \(container c\)/);
+    assert.equal(run({ ...azure, FED_3X2_A_BLOB_AZURE_CONTAINER: 'a', FED_3X2_B_BLOB_AZURE_CONTAINER: 'b' }).status, 0);
+
+    for (const result of [unset, missing, same, live, ok, azureSame]) {
+      assert.ok(!`${result.stdout}${result.stderr}`.includes(secret), 'no secret value is ever printed');
+    }
   } finally {
     await rm(home, { force: true, recursive: true });
   }

@@ -5,7 +5,8 @@ Validator-only local operations for Oak Chain Sepolia mode.
 ## Scope
 
 - Starts/stops local `oak-segment-consensus` validator nodes.
-- Assumes IPFS daemon is managed locally (`ipfs daemon`).
+- Binaries go to a cloud bucket/container (AWS S3, Cloudflare R2 or Azure Blob) configured from your shell:
+  same contract and profiles as mock mode (`../../mock/validators/README.md`, "Cloud blob storage").
 - Excludes Sling starter, EDS startup, and SDK build orchestration.
 
 ## Key Scripts
@@ -15,8 +16,7 @@ Validator-only local operations for Oak Chain Sepolia mode.
   - Optional `--build` compiles `oak-segment-consensus` and any optional validator-side modules present in the current `jackrabbit-oak` branch before launch.
   - Loads `config/sepolia.env` by default (`--config` to override).
   - Requires `OAK_BLOCKCHAIN_RPC_URL` + `OAK_BLOCKCHAIN_CONTRACT_ADDRESS`.
-  - Waits for IPFS API readiness before launching validators.
-  - Auto-starts IPFS daemon by default when API is unavailable (`AUTO_START_IPFS=true`).
+  - Checks the blob storage settings (`OAK_BLOB_BACKEND` and friends, `../../mock/validators/lifecycle/lib/blob-storage.sh`) before launching validators, naming any missing variable.
   - Starts validator failure watchdog by default (`ENABLE_WATCHDOG=true`, `--no-watchdog` to disable).
   - Also starts OPS proxy adapter from `oak-chain-edge-worker`:
     - `OPS_MOCK_MODE=proxy OPS_UPSTREAM_BASE=http://127.0.0.1:8090 node src/ops-api-worker.mjs`
@@ -24,7 +24,7 @@ Validator-only local operations for Oak Chain Sepolia mode.
   - Stops validator nodes 0/1/2 and OPS proxy using PID files.
   - Stops validator failure watchdog.
 - `lifecycle/status-cluster.sh`
-  - Checks validator `/health` endpoints, IPFS daemon presence, and OPS proxy `/ops/v1/overview`.
+  - Checks validator `/health` endpoints (including each member's `blobStoreType`) and OPS proxy `/ops/v1/overview`.
   - Includes watchdog status.
 - `debug/run-validator-node.sh`
   - Runs one validator node directly for focused debugging.
@@ -34,7 +34,7 @@ Validator-only local operations for Oak Chain Sepolia mode.
     - `~/oak-chain/postmortem/validator-<node>-<timestamp>/`
   - Captures status/API/process evidence and recent logs to preserve root-cause clues.
 - `../../mock/validators/monitoring/triage-validator-logs.sh` (shared with mock)
-  - Fast forensic summary across validator logs (IPFS failures, standby mismatch loop, Aeron retries, rate-limit pressure, queue stress, fatal/exception events).
+  - Fast forensic summary across validator logs (blob store failures, standby mismatch loop, Aeron retries, rate-limit pressure, queue stress, fatal/exception events).
   - Writes a timestamped report to:
     - `~/oak-chain/logs/validator-triage-<timestamp>.txt`
   - Useful right after load tests or cluster incidents.
@@ -43,7 +43,7 @@ Validator-only local operations for Oak Chain Sepolia mode.
 
 - `config/sepolia.env`
 - `config/sepolia.env.example`
-- `config/ipfs.env`
+- No config file holds blob storage settings or credentials; export them in your shell.
 
 ## Smoke Validation
 
@@ -56,11 +56,6 @@ Validator-only local operations for Oak Chain Sepolia mode.
 - `OPS_PROXY_MODE` (default: `proxy`)
 - `OPS_PROXY_UPSTREAM` (default: `http://127.0.0.1:8090`)
 - `OPS_PROXY_PORT` (default: `8787`)
-- `IPFS_API_HTTP` (default: `http://127.0.0.1:5001`)
-- `IPFS_GATEWAY_BASE` (default: `https://ipfs.io/ipfs/`)
-- `IPFS_LOCAL_GATEWAY_BASE` (default: `http://127.0.0.1:5080/ipfs/`)
-- `IPFS_READY_TIMEOUT_SECONDS` (default: `30`)
-- `AUTO_START_IPFS` (default: `true`)
-- `IPFS_DAEMON_LOG_FILE` (default: `$HOME/oak-chain/logs/ipfs-daemon.log`)
+- `OAK_BLOB_*` (required; AWS S3 / Cloudflare R2 / Azure Blob profiles in `../../mock/validators/README.md`)
 - `ENABLE_WATCHDOG` (default: `true`)
 - `WATCHDOG_INTERVAL_SECONDS` (default: `5`)

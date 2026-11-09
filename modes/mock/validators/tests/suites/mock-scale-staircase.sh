@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TESTS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$TESTS_DIR/../lifecycle"
 CONFIG_DIR="$TESTS_DIR/../config"
-BASE_CONFIGS=("$CONFIG_DIR/mock.env" "$CONFIG_DIR/ipfs.env")
+BASE_CONFIGS=("$CONFIG_DIR/mock.env")
 # shellcheck source=../../lifecycle/lib/root-guard.sh
 source "$LIFECYCLE_DIR/lib/root-guard.sh"
 
@@ -20,9 +20,6 @@ FABRIC_CLUSTER_C_CONFIG="${FABRIC_CLUSTER_C_CONFIG:-$CONFIG_DIR/5x3x3-cluster-c.
 ARTIFACT_ROOT="${ARTIFACT_ROOT:-/tmp/oak-mock-scale-staircase-artifacts}"
 RUN_LOG="${ARTIFACT_ROOT}/run.log"
 BUILD_PENDING="${BUILD_PENDING:-true}"
-AUTO_START_IPFS="${AUTO_START_IPFS:-true}"
-IPFS_API_HTTP="${IPFS_API_HTTP:-http://127.0.0.1:5001}"
-IPFS_READY_TIMEOUT_SECONDS="${IPFS_READY_TIMEOUT_SECONDS:-30}"
 
 RUN_SINGLE_CLUSTER_3_PHASE="${RUN_SINGLE_CLUSTER_3_PHASE:-true}"
 RUN_SINGLE_CLUSTER_5_PHASE="${RUN_SINGLE_CLUSTER_5_PHASE:-true}"
@@ -53,9 +50,8 @@ Phases:
 
 Environment:
   ARTIFACT_ROOT=/tmp/oak-mock-scale-staircase-artifacts
-  AUTO_START_IPFS=true|false
-  IPFS_API_HTTP=http://127.0.0.1:5001
-  IPFS_READY_TIMEOUT_SECONDS=30
+  OAK_BLOB_BACKEND=aws|azure (required, with its settings; see validators/README.md "Cloud blob storage")
+  CLUSTER_B_BLOB_AWS_BUCKET / CLUSTER_C_BLOB_AWS_BUCKET (or *_BLOB_AZURE_CONTAINER): stores of the dual/triple phases' other clusters
   BUILD_PENDING=true|false
   RUN_BINARY_TESTS=true|false
   RUN_WARM_FAILOVER=true|false
@@ -359,7 +355,6 @@ run_binary_upload() {
   leader_port="$(resolve_leader_port_for_config "$cluster_config")" || fail "${label}: could not resolve leader port for binary test"
   log "BINARY ${label}: leader-port=${leader_port} wallet=${test_wallet}"
   VALIDATOR_URL="http://127.0.0.1:${leader_port}" TEST_WALLET="$test_wallet" \
-    AUTO_START_IPFS="$AUTO_START_IPFS" IPFS_API_HTTP="$IPFS_API_HTTP" \
     bash "$TESTS_DIR/integration/test-binary-upload.sh"
 }
 
@@ -468,7 +463,7 @@ phase_single_cluster() {
     "$primary_wallet" "$secondary_wallet" "$smoke_wallet" \
     "$failover_follower_wallet" "$failover_leader_wallet" "$catchup_wallet" "$quorum_wallet"
   if [ "$RUN_BINARY_TESTS" = "true" ]; then
-    run_logged "${phase_name} binary ipfs" run_binary_upload "${phase_name}" "$cluster_config" "$binary_wallet"
+    run_logged "${phase_name} binary" run_binary_upload "${phase_name}" "$cluster_config" "$binary_wallet"
   fi
   if [ "$RUN_WARM_FAILOVER" = "true" ]; then
     run_logged "${phase_name} warm failover" run_warm_failover "$cluster_config" "$WARM_FAILOVER_CYCLES" "$failover_follower_wallet" "$failover_leader_wallet"
@@ -493,8 +488,8 @@ phase_dual_cluster() {
   run_logged "${phase_name} routing smoke" run_dual_cluster_routing
   run_logged "${phase_name} proposal surfaces" run_dual_cluster_surfaces "${phase_dir}/surfaces"
   if [ "$RUN_BINARY_TESTS" = "true" ]; then
-    run_logged "${phase_name} binary ipfs cluster-a" run_binary_upload "${phase_name}/cluster-a" "$DUAL_CLUSTER_A_CONFIG" "0x1100000000000000000000000000000000000000"
-    run_logged "${phase_name} binary ipfs cluster-b" run_binary_upload "${phase_name}/cluster-b" "$DUAL_CLUSTER_B_CONFIG" "0x8800000000000000000000000000000000000000"
+    run_logged "${phase_name} binary cluster-a" run_binary_upload "${phase_name}/cluster-a" "$DUAL_CLUSTER_A_CONFIG" "0x1100000000000000000000000000000000000000"
+    run_logged "${phase_name} binary cluster-b" run_binary_upload "${phase_name}/cluster-b" "$DUAL_CLUSTER_B_CONFIG" "0x8800000000000000000000000000000000000000"
   fi
   run_logged "${phase_name} cluster-a quorum envelope" run_quorum_envelope "$DUAL_CLUSTER_A_CONFIG" "0x5500000000000000000000000000000000000000"
   run_logged "${phase_name} cluster-b quorum envelope" run_quorum_envelope "$DUAL_CLUSTER_B_CONFIG" "0xaa00000000000000000000000000000000000000"
@@ -539,9 +534,9 @@ phase_triple_cluster() {
     "0xde00000000000000000000000000000000000000" "0xef00000000000000000000000000000000000000" "0xf000000000000000000000000000000000000000" "0xab00000000000000000000000000000000000000"
 
   if [ "$RUN_BINARY_TESTS" = "true" ]; then
-    run_logged "${phase_name} binary ipfs cluster-a" run_binary_upload "${phase_name}/cluster-a" "$FABRIC_CLUSTER_A_CONFIG" "0x1100000000000000000000000000000000000000"
-    run_logged "${phase_name} binary ipfs cluster-b" run_binary_upload "${phase_name}/cluster-b" "$FABRIC_CLUSTER_B_CONFIG" "0x7700000000000000000000000000000000000000"
-    run_logged "${phase_name} binary ipfs cluster-c" run_binary_upload "${phase_name}/cluster-c" "$FABRIC_CLUSTER_C_CONFIG" "0xdd00000000000000000000000000000000000000"
+    run_logged "${phase_name} binary cluster-a" run_binary_upload "${phase_name}/cluster-a" "$FABRIC_CLUSTER_A_CONFIG" "0x1100000000000000000000000000000000000000"
+    run_logged "${phase_name} binary cluster-b" run_binary_upload "${phase_name}/cluster-b" "$FABRIC_CLUSTER_B_CONFIG" "0x7700000000000000000000000000000000000000"
+    run_logged "${phase_name} binary cluster-c" run_binary_upload "${phase_name}/cluster-c" "$FABRIC_CLUSTER_C_CONFIG" "0xdd00000000000000000000000000000000000000"
   fi
 
   run_logged "${phase_name} cluster-a quorum envelope" run_quorum_envelope "$FABRIC_CLUSTER_A_CONFIG" "0x5500000000000000000000000000000000000000"
@@ -596,13 +591,13 @@ phase_soak() {
     if [ "$RUN_BINARY_TESTS" = "true" ] && [ "$SOAK_BINARY_INTERVAL" -gt 0 ] && [ $((cycle % SOAK_BINARY_INTERVAL)) -eq 0 ]; then
       case $(((cycle - 1) % 3)) in
         0)
-          run_logged "${phase_name} cycle=${cycle} binary ipfs cluster-a" run_binary_upload "${phase_name}/cluster-a" "$FABRIC_CLUSTER_A_CONFIG" "0x1100000000000000000000000000000000000000"
+          run_logged "${phase_name} cycle=${cycle} binary cluster-a" run_binary_upload "${phase_name}/cluster-a" "$FABRIC_CLUSTER_A_CONFIG" "0x1100000000000000000000000000000000000000"
           ;;
         1)
-          run_logged "${phase_name} cycle=${cycle} binary ipfs cluster-b" run_binary_upload "${phase_name}/cluster-b" "$FABRIC_CLUSTER_B_CONFIG" "0x7700000000000000000000000000000000000000"
+          run_logged "${phase_name} cycle=${cycle} binary cluster-b" run_binary_upload "${phase_name}/cluster-b" "$FABRIC_CLUSTER_B_CONFIG" "0x7700000000000000000000000000000000000000"
           ;;
         2)
-          run_logged "${phase_name} cycle=${cycle} binary ipfs cluster-c" run_binary_upload "${phase_name}/cluster-c" "$FABRIC_CLUSTER_C_CONFIG" "0xdd00000000000000000000000000000000000000"
+          run_logged "${phase_name} cycle=${cycle} binary cluster-c" run_binary_upload "${phase_name}/cluster-c" "$FABRIC_CLUSTER_C_CONFIG" "0xdd00000000000000000000000000000000000000"
           ;;
       esac
     fi
@@ -615,7 +610,6 @@ TOTAL_PHASES="$(compute_total_phases)"
 TOTAL_STEPS="$(compute_total_steps)"
 
 log "Artifacts: ${ARTIFACT_ROOT}"
-log "IPFS policy: AUTO_START_IPFS=${AUTO_START_IPFS}"
 log "Plan: phases=${TOTAL_PHASES} steps=${TOTAL_STEPS}"
 
 stop_all_topologies

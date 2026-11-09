@@ -7,15 +7,11 @@
 #
 # Membership-critical settings (cluster size, ports, Aeron dirs) and the sharding JVM flags
 # (EXTRA_JAVA_OPTS) come from the launch record that start-cluster.sh writes to
-# $PID_DIR/cluster-launch.env, so a restarted member rejoins with the membership and shard map
-# its peers were launched with.
+# $PID_DIR/cluster-launch.env, so a restarted member rejoins with the membership, shard map and
+# blob store (bucket/container; credentials stay in the environment) its peers were launched with.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/launch-record.sh
-source "$SCRIPT_DIR/lib/launch-record.sh"
-# shellcheck source=lib/ipfs-gateway.sh
-source "$SCRIPT_DIR/lib/ipfs-gateway.sh"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-$SCRIPT_DIR/../debug/run-validator-node.sh}"
 CLUSTER_RUNTIME_ROOT="${CLUSTER_RUNTIME_ROOT:-$HOME/oak-chain}"
 PID_DIR="${PID_DIR:-$CLUSTER_RUNTIME_ROOT/pids}"
@@ -24,10 +20,11 @@ LAUNCH_RECORD="$PID_DIR/cluster-launch.env"
 STOP_WAIT_SECONDS="${STOP_WAIT_SECONDS:-30}"
 KILL_WAIT_SECONDS="${KILL_WAIT_SECONDS:-10}"
 STOP_ESCALATE="${STOP_ESCALATE:-true}"
-RECORD_KEYS="OAK_CLUSTER_NAME OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT AERON_DIR_BASE AERON_RAMDISK_ROOT OAK_BLOCKCHAIN_MODE EXTRA_JAVA_OPTS IPFS_GATEWAY_BASE IPFS_LOCAL_GATEWAY_BASE OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256"
+RECORD_KEYS="OAK_CLUSTER_NAME OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT AERON_DIR_BASE AERON_RAMDISK_ROOT OAK_BLOCKCHAIN_MODE EXTRA_JAVA_OPTS OAK_BLOB_BACKEND OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256"
 MEMBERSHIP_KEYS="OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT"
-# Written into committed content (ipfsGateway), so a member must run with its peers' value.
-CONTENT_KEYS="IPFS_GATEWAY_BASE"
+# The blob store (by name; lib/blob-storage.sh): every member of a cluster reads and writes the same
+# bucket/container. Credentials are never recorded; they come from the environment.
+BLOB_KEYS="OAK_BLOB_BACKEND OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER"
 # The consensus jar override (path and sha256): a member runs the jar its peers were launched with.
 JAR_KEYS="OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256"
 
@@ -48,10 +45,10 @@ Environment:
   PID_DIR / LOG_DIR     Derived from CLUSTER_RUNTIME_ROOT unless set
   VALIDATOR_SCRIPT      Validator launcher (default: debug/run-validator-node.sh)
   STOP_ESCALATE         false = a stop that outlives STOP_WAIT_SECONDS fails instead of SIGKILL
-Membership (size, ports, Aeron dirs), EXTRA_JAVA_OPTS (sharding flags), the IPFS gateway
-bases and the OAK_CONSENSUS_JAR override (path and sha256) are read from
-\$PID_DIR/cluster-launch.env when present; your environment wins for EXTRA_JAVA_OPTS only.
-Records without gateway bases imply $OAK_LEGACY_IPFS_GATEWAY_BASE.
+Membership (size, ports, Aeron dirs), EXTRA_JAVA_OPTS (sharding flags), the blob store
+(OAK_BLOB_BACKEND and bucket/container, never credentials) and the OAK_CONSENSUS_JAR override
+(path and sha256) are read from \$PID_DIR/cluster-launch.env when present; your environment
+wins for EXTRA_JAVA_OPTS only. Blob credentials always come from your environment.
 EOF
 }
 
@@ -77,11 +74,11 @@ apply_record_value() {
       exit 1
       ;;
   esac
-  case " $CONTENT_KEYS " in
+  case " $BLOB_KEYS " in
     *" $key "*)
-      echo "❌ $key=$current in your environment, but this cluster was launched with $key=$value"
-      echo "   ($LAUNCH_RECORD). It is written into committed content, so a member must run with"
-      echo "   its peers' value. Unset it, or stop the whole cluster and relaunch it with start-cluster.sh."
+      echo "❌ $key=$current in your environment, but this cluster was launched with $key=${value:-<unset>}"
+      echo "   ($LAUNCH_RECORD). Members of one cluster share one blob store. Unset it, or stop the"
+      echo "   whole cluster and relaunch it with start-cluster.sh."
       exit 1
       ;;
   esac
@@ -103,18 +100,11 @@ apply_record_value() {
 
 load_launch_record() {
   [ -f "$LAUNCH_RECORD" ] || return 0
-  local line key
+  local line
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in *=*) ;; *) continue ;; esac
     apply_record_value "${line%%=*}" "${line#*=}"
   done < "$LAUNCH_RECORD"
-  # Records written before the gateway bases were recorded come from clusters launched with
-  # the old default, which was also validator-4's standby port (lib/ipfs-gateway.sh).
-  for key in IPFS_GATEWAY_BASE IPFS_LOCAL_GATEWAY_BASE; do
-    if ! oak_launch_record_get "$LAUNCH_RECORD" "$key" >/dev/null; then
-      apply_record_value "$key" "$OAK_LEGACY_IPFS_GATEWAY_BASE"
-    fi
-  done
 }
 
 load_launch_record

@@ -506,7 +506,6 @@ export async function runFederationGc(config, deps = {}) {
       const node = await call(`G1 binary node ${item.id}`, 'GET', explore(B.members[0], item.storagePath));
       const props = node.json?.properties ?? {};
       item.blobId = props['jcr:blobId'] ?? null;
-      item.ipfsCid = props.ipfsCid ?? null;
       item.storageMode = props['oak:binaryStorageMode'] ?? null;
       const index = binaryIndexPath(item.blobId);
       item.identifier = index?.identifier ?? null;
@@ -514,11 +513,11 @@ export async function runFederationGc(config, deps = {}) {
     }
     const binaries = items.filter((x) => x.kind === 'binary');
     assert('binaries-stored', {
-      expected: 'every binary node has a <sha-256>[#length] jcr:blobId and an ipfsCid (validator-hosted, IPFS DataStore)',
-      observed: binaries.map((b) => ({ blobId: b.blobId, id: b.id, ipfsCid: b.ipfsCid, mode: b.storageMode })), ok: binaries.every((b) => b.indexPath && b.ipfsCid),
+      expected: 'every binary node has a <sha-256>[#length] jcr:blobId (validator-hosted upload, cloud blob store)',
+      observed: binaries.map((b) => ({ blobId: b.blobId, id: b.id, mode: b.storageMode })), ok: binaries.every((b) => b.indexPath),
     });
-    assert('blob-id-is-content-sha256', { expected: 'blob identifier = sha256 of the uploaded bytes', kind: 'diagnostic', note: 'differs when IPFS encryption is on', observed: binaries.map((b) => `${b.id}:${b.identifier === b.sha256}`), ok: binaries.every((b) => b.identifier === b.sha256) });
-    if (!binaries.every((b) => b.indexPath && b.ipfsCid)) throw new Abort('binaries are not stored in the IPFS DataStore with a sha-256 blob id; binary GC cannot be observed');
+    assert('blob-id-is-content-sha256', { expected: 'blob identifier = sha256 of the uploaded bytes', kind: 'diagnostic', note: 'differs when the blob store encrypts content', observed: binaries.map((b) => `${b.id}:${b.identifier === b.sha256}`), ok: binaries.every((b) => b.identifier === b.sha256) });
+    if (!binaries.every((b) => b.indexPath)) throw new Abort('binaries are not stored in the blob store with a sha-256 blob id; binary GC cannot be observed');
     const indexed = await waitFor('binary index entries on every B member', async () => {
       const rows = [];
       for (const b of binaries) rows.push({ id: b.id, statuses: (await readEverywhere(httpB, targetOf(B), b.indexPath)).map((read) => read.status) });
@@ -728,7 +727,7 @@ export async function runFederationGc(config, deps = {}) {
       const response = await call(`G4 deleted blob ${B.members[0].url} ${b.id}`, 'GET', `${B.members[0].url}/api/blob/${b.identifier}`, { binary: true, tolerate: true });
       doomedBlobs.push({ id: b.id, status: response.status });
     }
-    assert('deleted-binary-unreadable', { expected: 'deleted binaries\' bytes no longer served by B (404)', kind: 'diagnostic', note: 'Kubo keeps blocks until its own GC; a shared local Kubo may still serve them', observed: doomedBlobs, ok: doomedBlobs.every((b) => b.status === 404) });
+    assert('deleted-binary-unreadable', { expected: 'deleted binaries\' bytes no longer served by B (404)', kind: 'diagnostic', note: 'a member\'s local blob cache may still serve them until it is evicted', observed: doomedBlobs, ok: doomedBlobs.every((b) => b.status === 404) });
 
     const health = [];
     for (const member of allMembers) health.push(`${tag(member)}:${(await call(`G4 health/local ${tag(member)}`, 'GET', `${member.url}/health/local`)).status}`);
