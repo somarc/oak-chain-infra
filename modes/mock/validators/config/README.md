@@ -15,8 +15,9 @@ Environment templates used by mock-mode validator lifecycle scripts.
 - the federation cluster files take their bucket/container only from `FED_3X2_A_BLOB_*` / `FED_3X2_B_BLOB_*`
   (no fallback to your shell's store, which belongs to the long-lived cluster)
 
-No file here holds blob storage credentials or picks the backend: `OAK_BLOB_BACKEND` and its secrets come
-from your shell (see `../README.md`, "Cloud blob storage").
+No file here holds blob storage credentials or picks the backend: without `OAK_BLOB_BACKEND` a cluster
+uses the file store under its runtime root; a cloud backend and its secrets come from your shell (see
+`../README.md`, "Blob storage").
 
 The federation packs carry `-Doak.federation.*` flags (mode `mock`, registry `static`, the shared
 directory file, `pollMs` 2000) and no `oak.sharding.*` routes: the committed directory decides

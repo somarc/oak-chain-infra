@@ -58,7 +58,7 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 # Patterns aligned to recent production-style failure modes.
-# Cloud blob store (AWS S3 / Cloudflare R2 / Azure Blob): startup, credential and bucket/container errors.
+# Blob store (shared directory, AWS S3 / Cloudflare R2 / Azure Blob): startup, credential and bucket/container errors.
 PATTERN_BLOB='Failed to initialize .*[Bb]lob[Ss]tore|DataStoreException|S3Exception|SdkClientException|NoSuchBucket|AccessDenied|BlobStorageException|ContainerNotFound|AuthenticationFailed|OAK_BLOB_[A-Z_]+ (is )?(missing|required)'
 PATTERN_STANDBY='StandbyClientSync|Connection refused: /127\.0\.0\.1:8091|SegmentNotFoundException'
 PATTERN_AERON='Failed to connect to Aeron cluster|cluster connect timeout|AeronException|MediaDriver.*crash|Back pressure|concurrent session limit|owned_session_timeout|keepalive_failed|service_loop_error|send failure for|not connected for'

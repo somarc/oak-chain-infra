@@ -3,8 +3,8 @@
 # Binary upload checks shared by integration/test-binary-upload.sh (mock) and
 # ../../../sepolia/validators/tests/test-binary-upload.sh (sourced; bash 3.2; defining them has
 # no side effects). Binaries are uploaded only as the validator-hosted payload of the write
-# proposal; the validator stores them in its cloud blob store (AWS S3 / Cloudflare R2 / Azure
-# Blob) and hands them back through GET /v1/binary/download-url/{blobId}.
+# proposal; the validator stores them in its blob store (shared directory, AWS S3, Cloudflare R2
+# or Azure Blob) and hands them back through GET /v1/binary/download-url/{blobId}.
 #
 # Every function prints its findings and returns 1 on failure; the caller decides to exit.
 # The caller's color variables (RED, GREEN, YELLOW, CYAN, NC) are used when set.
@@ -26,17 +26,17 @@ binary_uri_encode() {
     printf '%s' "$1" | jq -sRr @uri
 }
 
-# binary_check_blob_store HEALTH_JSON: the validator reports an active cloud blob store.
+# binary_check_blob_store HEALTH_JSON: the validator reports an active blob store (file, aws, azure).
 # Sets BINARY_BLOB_STORE_TYPE.
 binary_check_blob_store() {
     local health="$1" active
     active="$(printf '%s' "$health" | jq -r '.blobStoreActive // false' 2>/dev/null || echo false)"
     BINARY_BLOB_STORE_TYPE="$(printf '%s' "$health" | jq -r '.blobStoreType // "unknown"' 2>/dev/null || echo unknown)"
     case "$BINARY_BLOB_STORE_TYPE" in
-        aws | azure) ;;
+        file | aws | azure) ;;
         *)
-            binary_err "Validator reports blob store type '${BINARY_BLOB_STORE_TYPE}', expected aws or azure"
-            binary_info "Start the cluster with OAK_BLOB_BACKEND and its settings (validators/README.md, \"Cloud blob storage\")."
+            binary_err "Validator reports blob store type '${BINARY_BLOB_STORE_TYPE}', expected file, aws or azure"
+            binary_info "Start the cluster through lifecycle/start-cluster.sh (validators/README.md, \"Blob storage\")."
             return 1
             ;;
     esac

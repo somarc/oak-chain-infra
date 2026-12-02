@@ -114,12 +114,13 @@ The console never signals processes itself: every action is one of the lifecycle
 
 ## Validator blob storage
 
-Local validators (mock and Sepolia) store binaries in a real cloud dev bucket: AWS S3, Cloudflare R2
-(S3-compatible) or Azure Blob, one bucket/container per cluster. Set `OAK_BLOB_BACKEND` (`aws` or
-`azure`, no default) and its settings in your own shell; every secret (access keys, connection
-strings) stays in your environment and is never passed as a `-D` flag, written to a launch record or
-printed. The lifecycle scripts refuse to start with the names of any missing variables. Profiles and
-per-cluster overrides: `modes/mock/validators/README.md`, "Cloud blob storage".
+Local validators (mock and Sepolia) store binaries in one store per cluster. By default it is a
+directory the validators share on this host, `<runtime root>/blobs`: no account or credential needed.
+Validators on several hosts need a cloud bucket/container: set `OAK_BLOB_BACKEND` (`aws` for AWS S3,
+Cloudflare R2 or S3-compatible stores, or `azure`) and its settings in your own shell; every secret
+(access keys, connection strings) stays in your environment and is never passed as a `-D` flag,
+written to a launch record or printed. The lifecycle scripts refuse to start with the names of any
+missing variables. Profiles and per-cluster overrides: `modes/mock/validators/README.md`, "Blob storage".
 
 ## Layout
 

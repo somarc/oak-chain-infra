@@ -5,8 +5,9 @@ Validator-only local operations for Oak Chain mock mode.
 ## Scope
 
 - Starts/stops local `oak-segment-consensus` validator nodes.
-- Binaries go to a real cloud dev bucket/container (AWS S3, Cloudflare R2 or Azure Blob), configured
-  from your shell; see [Cloud blob storage](#cloud-blob-storage). No local blob daemon is involved.
+- Binaries go to a directory the cluster's validators share (`<runtime root>/blobs`) unless your shell
+  configures a cloud bucket/container (AWS S3, Cloudflare R2 or Azure Blob); see
+  [Blob storage](#blob-storage). No local blob daemon is involved.
 - Excludes Sling starter, EDS startup, and SDK build orchestration.
 
 ## Key Scripts
@@ -98,13 +99,26 @@ Validator-only local operations for Oak Chain mock mode.
   - documents the current single-host blocker: `oak-segment-consensus` still
     hardcodes Aeron topology around port base `9000`
 
-## Cloud blob storage
+## Blob storage
 
-Validators store binaries in one cloud bucket (AWS S3, Cloudflare R2, any S3-compatible store) or one
-Azure Blob container per cluster. All members of a cluster share it; each member keeps its own local
-cache under its store directory. `OAK_BLOB_BACKEND` is required and has no default: every start,
-member restart and `debug/run-validator-node.sh` checks the settings first and fails naming the
-missing variables (`lifecycle/lib/blob-storage.sh`).
+Validators store binaries in one store per cluster, shared by all its members: a directory on this
+host (the default), one cloud bucket (AWS S3, Cloudflare R2, any S3-compatible store) or one Azure Blob
+container. Every start, member restart and `debug/run-validator-node.sh` checks the settings first and
+fails naming the missing variables (`lifecycle/lib/blob-storage.sh`).
+
+Shared directory (default, validators on one host): with `OAK_BLOB_BACKEND` unset, the launchers set
+`OAK_BLOB_BACKEND=file` and `OAK_BLOB_FILE_PATH=<cluster runtime root>/blobs`, so no account or
+credential is needed. Replicated writes carry blob ids, not bytes: every member resolves an id in the
+same directory, which is why this only works while all members run on one host. Validators on several
+hosts need a cloud store.
+
+```bash
+# optional: another absolute directory, shared by every validator of the cluster
+export OAK_BLOB_BACKEND=file
+export OAK_BLOB_FILE_PATH=/Volumes/scratch/oak-blobs/single-cluster
+```
+
+With a cloud store each member keeps its own local cache under its store directory.
 
 **Secrets come from your shell environment** (or the gitignored workspace `.env.local`). The
 validator inherits the environment and reads each setting from it; nothing is passed as a `-D`
@@ -146,20 +160,22 @@ One store per cluster:
 
 - Members of one cluster share the store; separate clusters never do (one cluster's binary GC does
   not see the other's references and could delete its blobs). `start-3x2.sh` / `start-3x3.sh` (also for the `5x3` / `5x3x3` packs) and
-  `start-fed-3x2.sh` refuse two clusters that resolve to the same bucket/container.
+  `start-fed-3x2.sh` refuse two clusters that resolve to the same directory or bucket/container.
+- File store: leave `OAK_BLOB_FILE_PATH` unset for side-by-side clusters; each then uses
+  `<its runtime root>/blobs`. The overrides below are for cloud stores only.
 - Sharded packs: `CLUSTER_A_BLOB_AWS_BUCKET`, `CLUSTER_B_BLOB_AWS_BUCKET`, `CLUSTER_C_BLOB_AWS_BUCKET`
   (or `CLUSTER_<X>_BLOB_AZURE_CONTAINER`) override the shell's bucket/container for that cluster;
   unset, a cluster uses the shell's.
-- Federation 3x2: `FED_3X2_A_BLOB_AWS_BUCKET` / `FED_3X2_B_BLOB_AWS_BUCKET` (or
+- Federation 3x2 with a cloud store: `FED_3X2_A_BLOB_AWS_BUCKET` / `FED_3X2_B_BLOB_AWS_BUCKET` (or
   `FED_3X2_<A|B>_BLOB_AZURE_CONTAINER`) are required, with no fallback: the shell's store belongs to
   the long-lived cluster.
 - The backend and credentials are shared by all clusters started from one shell.
-- The launch record names the store (backend, bucket, region, endpoint, or container); `member.sh`
+- The launch record names the store (backend, directory, bucket, region, endpoint, or container); `member.sh`
   restarts a member on it and refuses a different one in your environment, and `start-cluster.sh`
   refuses to relaunch a root's stores on another store unless `--fresh`.
-- Runs that use one root after another (the staircase phases, `--fresh`) reuse the bucket: `--fresh`
-  wipes local stores, not the bucket. Give long-lived roots their own bucket if another root's binary
-  GC must not see their blobs.
+- Runs that use one root after another (the staircase phases, `--fresh`) reuse the store: `--fresh`
+  wipes the validator stores, not `<root>/blobs` or the bucket. Give long-lived roots their own bucket if
+  another root's binary GC must not see their blobs.
 
 Binaries are uploaded only as the validator-hosted payload of the write proposal (multipart `file` or
 base64 `binaryData`) and read back through `GET /v1/binary/download-url/{blobId}` (signed URL);
@@ -172,7 +188,7 @@ base64 `binaryData`) and read back through `GET /v1/binary/download-url/{blobId}
 - `OPS_PROXY_MODE` (default: `proxy`)
 - `OPS_PROXY_UPSTREAM` (default: `http://127.0.0.1:8090`)
 - `OPS_PROXY_PORT` (default: `8787`)
-- `OAK_BLOB_*` (required; see [Cloud blob storage](#cloud-blob-storage))
+- `OAK_BLOB_*` (default: file store under `CLUSTER_RUNTIME_ROOT/blobs`; see [Blob storage](#blob-storage))
 - `ENABLE_WATCHDOG` (default: `true`)
 - `WATCHDOG_INTERVAL_SECONDS` (default: `5`)
 - `CLUSTER_RUNTIME_ROOT` (default: `$HOME/oak-chain`)

@@ -188,8 +188,11 @@ test('fed_3x2_require_blob_stores names missing overrides and refuses a shared s
     const aws = { OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_SECRET_ACCESS_KEY: secret, OAK_BLOB_AWS_ACCESS_KEY_ID: 'AKIDEXAMPLE' };
 
     const unset = run({});
-    assert.equal(unset.status, 1);
-    assert.match(unset.stderr, /Missing: OAK_BLOB_BACKEND/);
+    assert.equal(unset.status, 0, `each federation cluster uses <its root>/blobs: ${unset.stderr}`);
+
+    const sharedDir = run({ OAK_BLOB_BACKEND: 'file', OAK_BLOB_FILE_PATH: '/tmp/fed-one-dir' });
+    assert.equal(sharedDir.status, 1);
+    assert.match(sharedDir.stderr, /federation cluster a and federation cluster b resolve to the same blob store \(directory \/tmp\/fed-one-dir\)/);
 
     const missing = run({ ...aws, FED_3X2_A_BLOB_AWS_BUCKET: 'fed-a' });
     assert.equal(missing.status, 1);

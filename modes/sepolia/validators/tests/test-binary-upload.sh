@@ -4,7 +4,7 @@
 # Uploads a binary (do-it-live.jpeg) as the validator-hosted payload of a paid write proposal
 # (multipart), waits for the commit, checks the Oak node (jcr:data binary + jcr:blobId), and reads
 # the bytes back through GET /v1/binary/download-url/{blobId} (signed URL), comparing sha256.
-# The validator keeps binaries in its cloud blob store (AWS S3 / Cloudflare R2 / Azure Blob); this
+# The validator keeps binaries in its blob store (shared directory, AWS S3, Cloudflare R2 or Azure Blob); this
 # test needs no blob credentials of its own. Without URL signing keys on the validator the bytes are
 # read from /api/blob instead, unless REQUIRE_SIGNED_URL=true. Checks shared with the mock test:
 # ../../../mock/validators/tests/lib/_binary_readback_lib.sh
@@ -128,7 +128,7 @@ check_binary() {
     if [ $FILE_SIZE -lt 16384 ]; then
         echo -e "${YELLOW}   ⚠️  Warning: File < 16KB (may be stored inline in segments, not in the blob store)${NC}"
     else
-        echo -e "${GREEN}   ✓ File ≥ 16KB (goes to the cloud blob store)${NC}"
+        echo -e "${GREEN}   ✓ File ≥ 16KB (goes to the blob store)${NC}"
     fi
 }
 

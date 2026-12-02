@@ -297,6 +297,7 @@ echo "Queue Tuning (target): persistence.enabled=$PROPOSAL_PERSISTENCE_ENABLED, 
 echo "Aeron Max Concurrent Sessions: $OAK_CLUSTER_MAX_CONCURRENT_SESSIONS"
 echo "Queue Tuning JVM fallback: $QUEUE_TUNING_SYSTEM_PROP_FALLBACK"
 echo "Peer Probe Mode: $HEALTH_PEER_PROBE_MODE"
+oak_blob_default_local "$CLUSTER_RUNTIME_ROOT"
 echo "Blob Storage: $(oak_blob_describe)"
 if [ -n "$EXTRA_JAVA_OPTS" ]; then
     echo "Extra JVM Opts: $EXTRA_JAVA_OPTS"

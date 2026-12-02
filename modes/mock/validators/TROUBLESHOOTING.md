@@ -1,28 +1,33 @@
 # Validator Troubleshooting
 
-## Cloud blob storage
+## Blob storage
 
-Validators store binaries in a cloud bucket/container (`lib/blob-storage.sh`; profiles in
-`README.md`, "Cloud blob storage"). The lifecycle scripts check the settings before anything is
+Validators store binaries in `<runtime root>/blobs` or a cloud bucket/container (`lib/blob-storage.sh`;
+profiles in `README.md`, "Blob storage"). The lifecycle scripts check the settings before anything is
 stopped, wiped or launched, and name variables only, never a secret value.
 
 - `Validator blob storage is not configured. Missing: …`: export the named variables in your
-  shell (or the gitignored workspace `.env.local`) and rerun. `OAK_BLOB_BACKEND` has no default.
+  shell (or the gitignored workspace `.env.local`) and rerun. Unset `OAK_BLOB_BACKEND` for the
+  file store.
+- `OAK_BLOB_FILE_PATH must be an absolute path …`: give an absolute directory, or unset it for
+  `<runtime root>/blobs`.
 - `OAK_BLOB_AWS_ACCESS_KEY_ID and OAK_BLOB_AWS_SECRET_ACCESS_KEY go together`: set both, or
   neither to use the AWS SDK chain (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` /
   `AWS_SESSION_TOKEN` / `AWS_PROFILE`).
 - `Refusing JVM option -D…secret…=…`: a credential was put into `EXTRA_JAVA_OPTS`, where `ps`
   and the launch record would show it. Export the matching environment variable instead.
 - `… resolve to the same blob store`: clusters that run side by side (3x2, 3x3, 5x3, 5x3x3,
-  federation 3x2) need their own bucket/container. Set the per-cluster override the message
-  points to (`CLUSTER_<A|B|C>_BLOB_*`, `FED_3X2_<A|B>_BLOB_*`).
+  federation 3x2) need their own directory or bucket/container. File store: unset
+  `OAK_BLOB_FILE_PATH`. Cloud store: set the per-cluster override the message points to
+  (`CLUSTER_<A|B|C>_BLOB_*`, `FED_3X2_<A|B>_BLOB_*`).
 - `member.sh`: `OAK_BLOB_… in your environment, but this cluster was launched with …`: the
   launch record names the store the running members use. Unset the variable (the recorded value
   is used) or relaunch the whole cluster. Credentials are never recorded and always come from
   your environment.
 - `start-cluster.sh`: `This cluster was launched with OAK_BLOB_…; this start would use …`: the
   validator stores of that root reference blobs in the recorded store. Export the recorded value,
-  or start with `--fresh` (wipes the validator stores, not the bucket).
+  or start with `--fresh` (wipes the validator stores, not `<root>/blobs` or the bucket). A cluster
+  launched on a bucket now started without `OAK_BLOB_BACKEND` lands here: the default is the file store.
 - A cluster launched before cloud blob storage has no `OAK_BLOB_BACKEND` in its launch record and
   its members ran the older runtime; binaries committed then are not in the bucket.
   `start-cluster.sh` warns about it. Relaunch the whole cluster (`--fresh` for a clean start)

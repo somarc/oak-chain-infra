@@ -100,6 +100,7 @@ validate_no_aeron_overlap() {
 cluster_blob_store() {
   (
     load_cluster_env "$1"
+    oak_blob_default_local "$CLUSTER_RUNTIME_ROOT"
     oak_blob_require || exit 1
     printf '%s\t%s\n' "$(oak_blob_identity)" "$(oak_blob_store_name)"
   )

@@ -33,10 +33,11 @@ Watchdog and load observer stay off (they write under \$HOME/oak-chain).
 
 Environment:
   OAK_CONSENSUS_JAR  Required. Absolute path of the jar built from jackrabbit-oak feature/enterprise-federation.
-  OAK_BLOB_BACKEND   Required: aws or azure, with its credentials in your shell environment (lib/blob-storage.sh).
+  OAK_BLOB_BACKEND   file (default: each cluster uses <its root>/blobs), aws or azure, with its credentials
+                     in your shell environment (lib/blob-storage.sh).
   FED_3X2_A_BLOB_AWS_BUCKET / FED_3X2_B_BLOB_AWS_BUCKET (aws) or
   FED_3X2_A_BLOB_AZURE_CONTAINER / FED_3X2_B_BLOB_AZURE_CONTAINER (azure)
-                     Required: each cluster's own bucket/container, distinct from each other and from
+                     Required with aws/azure: each cluster's own bucket/container, distinct from each other and from
                      your shell's OAK_BLOB_AWS_BUCKET / OAK_BLOB_AZURE_CONTAINER.
   FED_3X2_ROOT       Federation root (default: \$HOME/$FED_3X2_DEFAULT_ROOT_SUFFIX). Never at or under \$HOME/oak-chain.
   FED_3X2_B_GC_JAVA_OPTS

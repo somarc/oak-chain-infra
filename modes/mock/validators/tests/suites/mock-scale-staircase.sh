@@ -50,8 +50,8 @@ Phases:
 
 Environment:
   ARTIFACT_ROOT=/tmp/oak-mock-scale-staircase-artifacts
-  OAK_BLOB_BACKEND=aws|azure (required, with its settings; see validators/README.md "Cloud blob storage")
-  CLUSTER_B_BLOB_AWS_BUCKET / CLUSTER_C_BLOB_AWS_BUCKET (or *_BLOB_AZURE_CONTAINER): stores of the dual/triple phases' other clusters
+  OAK_BLOB_BACKEND=file|aws|azure (default file: <cluster runtime root>/blobs; see validators/README.md "Blob storage")
+  CLUSTER_B_BLOB_AWS_BUCKET / CLUSTER_C_BLOB_AWS_BUCKET (or *_BLOB_AZURE_CONTAINER): with aws|azure, stores of the dual/triple phases' other clusters
   BUILD_PENDING=true|false
   RUN_BINARY_TESTS=true|false
   RUN_WARM_FAILOVER=true|false

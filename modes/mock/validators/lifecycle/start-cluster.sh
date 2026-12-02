@@ -91,8 +91,9 @@ Options:
 
 Environment:
   RESET_CLUSTER_TEST_LOGS      true|false reset active runtime logs during --fresh preflight (default: $RESET_CLUSTER_TEST_LOGS)
-  OAK_BLOB_BACKEND           Required: aws (AWS S3, Cloudflare R2, S3-compatible) or azure. Every member shares one
-                             bucket/container; secrets come from your shell environment only (lib/blob-storage.sh)
+  OAK_BLOB_BACKEND           file (default), aws (AWS S3, Cloudflare R2, S3-compatible) or azure. Every member shares
+                             one store; secrets come from your shell environment only (lib/blob-storage.sh)
+  OAK_BLOB_FILE_PATH         file store directory (default: $CLUSTER_RUNTIME_ROOT/blobs; members on this host only)
   OAK_BLOB_AWS_BUCKET / OAK_BLOB_AWS_REGION / OAK_BLOB_AWS_ENDPOINT / OAK_BLOB_AWS_ACCESS_KEY_ID / OAK_BLOB_AWS_SECRET_ACCESS_KEY
   OAK_BLOB_AZURE_CONNECTION_STRING / OAK_BLOB_AZURE_CONTAINER
   CLUSTER_RUNTIME_ROOT       Root directory for stores/logs/pids (default: $CLUSTER_RUNTIME_ROOT)
@@ -158,8 +159,10 @@ if [ "$CLUSTER_SIZE" != "3" ] && [ "$CLUSTER_SIZE" != "5" ]; then
   exit 1
 fi
 
-# Cloud blob storage: checked before anything is stopped, wiped or launched. The validators inherit
-# the OAK_BLOB_* / AWS_* environment; secrets are never passed as -D options.
+# Blob storage: checked before anything is stopped, wiped or launched. Without OAK_BLOB_BACKEND the
+# validators share $CLUSTER_RUNTIME_ROOT/blobs. The validators inherit the OAK_BLOB_* / AWS_*
+# environment; secrets are never passed as -D options.
+oak_blob_default_local "$CLUSTER_RUNTIME_ROOT"
 if ! oak_blob_require || ! oak_blob_refuse_secret_java_opts "${EXTRA_JAVA_OPTS:-}"; then
   exit 1
 fi

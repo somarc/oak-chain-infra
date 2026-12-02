@@ -147,20 +147,24 @@ fed_3x2_load_cluster_env() {
 }
 
 # fed_3x2_require_blob_stores CONFIG_DIR: both clusters' blob stores are configured, set through their
-# own overrides, and distinct from each other and from the shell's OAK_BLOB_* store. Names variables
-# only. Run it from the shell the topology is started from (before any pack is sourced).
+# own overrides, and distinct from each other and from the shell's OAK_BLOB_* store. Without a cloud
+# store each cluster uses the file store under its own runtime root. Names variables only. Run it
+# from the shell the topology is started from (before any pack is sourced).
 fed_3x2_require_blob_stores() {
   local config_dir="$1" label upper var override missing="" facts id name base_id base_name
   local -a entries=()
   case "${OAK_BLOB_BACKEND:-}" in
     aws) var="BLOB_AWS_BUCKET" ;;
     azure) var="BLOB_AZURE_CONTAINER" ;;
+    "" | file) var="" ;;
     *) oak_blob_require; return 1 ;;
   esac
-  for upper in A B; do
-    override="FED_3X2_${upper}_${var}"
-    [ -n "${!override:-}" ] || missing="$missing $override"
-  done
+  if [ -n "$var" ]; then
+    for upper in A B; do
+      override="FED_3X2_${upper}_${var}"
+      [ -n "${!override:-}" ] || missing="$missing $override"
+    done
+  fi
   if [ -n "$missing" ]; then
     oak_blob_say "❌ Federation 3x2 needs a blob store per cluster. Missing:$missing"
     oak_blob_say "   Each cluster gets its own ${var#BLOB_} (never the one of your shell's OAK_BLOB_* store)."
@@ -169,6 +173,7 @@ fed_3x2_require_blob_stores() {
   for label in a b; do
     facts="$(
       fed_3x2_load_cluster_env "$config_dir" "$label" || exit 1
+      oak_blob_default_local "$CLUSTER_RUNTIME_ROOT"
       oak_blob_require || exit 1
       printf '%s\t%s\n' "$(oak_blob_identity)" "$(oak_blob_store_name)"
     )" || return 1

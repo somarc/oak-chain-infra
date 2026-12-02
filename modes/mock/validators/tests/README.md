@@ -26,7 +26,7 @@ evidence contract.
 - `suites/`
   - Top-level orchestrators that combine multiple focused tests into a larger acceptance run.
 - `integration/`
-  - Cross-system integrations such as binary upload and cloud blob store read-back.
+  - Cross-system integrations such as binary upload and blob store read-back.
 - `manual/`
   - Broad endpoint enumeration and ad hoc diagnostics.
 - `monitoring/`
@@ -250,9 +250,9 @@ still routes to the same shard; roles therefore use distinct first bytes.
 - Validator cluster running, or a suite that can start one.
 - `curl` and `python3` installed.
 - `jq` recommended.
-- Cloud blob storage configured in your shell for any suite that starts a
-  cluster: `OAK_BLOB_BACKEND` and its settings (`../README.md`, "Cloud blob
-  storage"). Multi-cluster suites need a bucket/container per cluster
+- Blob storage: by default each cluster a suite starts uses the file store
+  under its runtime root (`../README.md`, "Blob storage"). With
+  `OAK_BLOB_BACKEND=aws|azure`, multi-cluster suites need a bucket/container per cluster
   (`CLUSTER_B_BLOB_AWS_BUCKET`, `CLUSTER_C_BLOB_AWS_BUCKET`, or the
   `*_BLOB_AZURE_CONTAINER` equivalents). The tests themselves need no blob
   credentials.
@@ -370,7 +370,7 @@ bash oak-chain-infra/modes/mock/validators/tests/surfaces/proposal-surfaces-3x2.
 ## Latest Validated Result
 
 As of `2026-03-26`, the mock staircase lane is green across staged reruns
-(with the former local blob daemon; not yet rerun on cloud blob storage).
+(with the former local blob daemon; not yet rerun on the file or cloud blob stores).
 
 Validated phases:
 

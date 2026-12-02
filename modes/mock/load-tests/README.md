@@ -35,7 +35,7 @@ Every write and delete these scripts send is valid under the runtime's contract 
 
 Binary mix defaults:
 - Binary writes (`BINARY_PERCENT`) are always validator-hosted uploads (multipart `file`); the validator
-  stores them in the cluster's cloud blob store. There is no client-side content-address path any more,
+  stores them in the cluster's blob store. There is no client-side content-address path any more,
   and `VALIDATOR_BINARY_PERCENT` / `ALLOW_SYNTHETIC_IPFS_CIDS` are gone. See `CLOUD-BLOB-STORAGE.md`.
 
 ## How to Run

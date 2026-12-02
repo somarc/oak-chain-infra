@@ -5,8 +5,10 @@ Validator-only local operations for Oak Chain Sepolia mode.
 ## Scope
 
 - Starts/stops local `oak-segment-consensus` validator nodes.
-- Binaries go to a cloud bucket/container (AWS S3, Cloudflare R2 or Azure Blob) configured from your shell:
-  same contract and profiles as mock mode (`../../mock/validators/README.md`, "Cloud blob storage").
+- Binaries go to `<runtime root>/blobs`, shared by the validators on this host, or to a cloud
+  bucket/container (AWS S3, Cloudflare R2 or Azure Blob) configured from your shell, which validators on
+  several hosts need: same contract and profiles as mock mode (`../../mock/validators/README.md`,
+  "Blob storage").
 - Excludes Sling starter, EDS startup, and SDK build orchestration.
 
 ## Key Scripts

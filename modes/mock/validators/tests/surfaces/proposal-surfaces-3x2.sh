@@ -89,7 +89,7 @@ Environment:
   RATE_LIMIT_RETRY_FALLBACK_SECONDS=2
   NO_QUORUM_RETRY_MAX=15          retry transient 503 no_quorum during induced recovery
   NO_QUORUM_RETRY_DELAY_SECONDS=2
-  OAK_BLOB_BACKEND=aws|azure       required by start-cluster.sh, with its settings (validators/README.md)
+  OAK_BLOB_BACKEND=file|aws|azure  default file (<cluster runtime root>/blobs); see validators/README.md
   CLUSTER_B_BLOB_AWS_BUCKET        cluster B's own bucket (or CLUSTER_B_BLOB_AZURE_CONTAINER)
 EOF
 }

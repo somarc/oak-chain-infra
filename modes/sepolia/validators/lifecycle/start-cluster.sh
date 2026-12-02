@@ -75,7 +75,8 @@ Options:
   --no-load-observer Disable load bottleneck observer auto-start.
 
 Environment:
-  OAK_BLOB_BACKEND           Required: aws (AWS S3, Cloudflare R2, S3-compatible) or azure, with its settings
+  OAK_BLOB_BACKEND           file (default: \$HOME/oak-chain/blobs, validators on this host only), aws (AWS S3,
+                             Cloudflare R2, S3-compatible) or azure, with its settings
                              (OAK_BLOB_AWS_* / OAK_BLOB_AZURE_*). Secrets come from your shell environment only;
                              see ../../../mock/validators/lifecycle/lib/blob-storage.sh
   OAK_PROPOSAL_BATCH_MAX                Queue sender batch max (OSGi cfg + optional JVM fallback)
@@ -209,8 +210,10 @@ if ! validate_sepolia_config; then
   exit 1
 fi
 
-# Cloud blob storage, before anything is stopped or launched. The validators inherit the
-# OAK_BLOB_* / AWS_* environment; secrets are never passed as -D options.
+# Blob storage, before anything is stopped or launched. Without OAK_BLOB_BACKEND the validators on
+# this host share $HOME/oak-chain/blobs. The validators inherit the OAK_BLOB_* / AWS_* environment;
+# secrets are never passed as -D options.
+oak_blob_default_local "$HOME/oak-chain"
 if ! oak_blob_require; then
   exit 1
 fi

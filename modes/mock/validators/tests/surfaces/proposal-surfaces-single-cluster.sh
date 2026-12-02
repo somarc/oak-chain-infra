@@ -69,7 +69,7 @@ Environment:
   WRITE_COUNT_PER_ORG=72
   ARTIFACT_ROOT=/path/to/output
   RUN_STABILITY_SUITE=true|false
-  OAK_BLOB_BACKEND=aws|azure (required by start-cluster.sh; see validators/README.md)
+  OAK_BLOB_BACKEND=file|aws|azure (default file: <cluster runtime root>/blobs; see validators/README.md)
 EOF
 }
 

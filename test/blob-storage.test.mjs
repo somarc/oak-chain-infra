@@ -1,4 +1,4 @@
-// Cloud blob storage of the local validators (modes/mock/validators/lifecycle/lib/blob-storage.sh):
+// Blob storage of the local validators (modes/mock/validators/lifecycle/lib/blob-storage.sh):
 // the env contract, per-cluster stores, the launch record, the launchers and the binary read-back
 // checks. Everything runs against temporary roots, stub launchers and a local stub HTTP server; no
 // validator is started and no cloud store is contacted.
@@ -35,8 +35,9 @@ function lib(script, env = {}) {
 
 const noSecret = (result) => assert.ok(!`${result.stdout}${result.stderr}`.includes(SECRET), 'no secret value is ever printed');
 
-test('oak_blob_require accepts the three profiles and names every missing variable', () => {
+test('oak_blob_require accepts the four profiles and names every missing variable', () => {
   const profiles = {
+    'Shared directory': { OAK_BLOB_BACKEND: 'file', OAK_BLOB_FILE_PATH: '/tmp/oak/blobs' },
     'AWS S3, SDK chain': { OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_BUCKET: 'dev-bucket' },
     'AWS S3, explicit pair': { OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_BUCKET: 'dev', OAK_BLOB_AWS_ACCESS_KEY_ID: 'AKID', OAK_BLOB_AWS_SECRET_ACCESS_KEY: SECRET },
     'Cloudflare R2': {
@@ -59,10 +60,14 @@ test('oak_blob_require accepts the three profiles and names every missing variab
   assert.match(s3.stdout, /OAK_BLOB_AWS_REGION=us-east-1\n/, 'the region is recorded as the runtime resolves it');
   assert.match(s3.stdout, /credentials=AWS SDK default chain/);
   assert.deepEqual(lib('oak_blob_record_pairs', profiles['Azure Blob']).stdout.trim().split('\n'), ['OAK_BLOB_BACKEND=azure', 'OAK_BLOB_AZURE_CONTAINER=dev']);
+  const dir = lib('oak_blob_describe; oak_blob_record_pairs', profiles['Shared directory']);
+  assert.deepEqual(dir.stdout.trim().split('\n'), ['file path=/tmp/oak/blobs (shared by the validators on this host)', 'OAK_BLOB_BACKEND=file', 'OAK_BLOB_FILE_PATH=/tmp/oak/blobs']);
 
   const failures = [
     [{}, /Missing: OAK_BLOB_BACKEND$/m],
-    [{ OAK_BLOB_BACKEND: 'ipfs' }, /OAK_BLOB_BACKEND must be aws or azure, not 'ipfs'/],
+    [{ OAK_BLOB_BACKEND: 'ipfs' }, /OAK_BLOB_BACKEND must be file, aws or azure, not 'ipfs'/],
+    [{ OAK_BLOB_BACKEND: 'file' }, /Missing: OAK_BLOB_FILE_PATH$/m],
+    [{ OAK_BLOB_BACKEND: 'file', OAK_BLOB_FILE_PATH: 'oak/blobs' }, /OAK_BLOB_FILE_PATH must be an absolute path/],
     [{ OAK_BLOB_BACKEND: 'aws' }, /Missing: OAK_BLOB_AWS_BUCKET$/m],
     [{ OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_BUCKET: 'b', OAK_BLOB_AWS_ACCESS_KEY_ID: 'AKID' }, /Missing: OAK_BLOB_AWS_SECRET_ACCESS_KEY$/m],
     [{ OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_BUCKET: 'b', OAK_BLOB_AWS_SECRET_ACCESS_KEY: SECRET }, /Missing: OAK_BLOB_AWS_ACCESS_KEY_ID$/m],
@@ -76,6 +81,15 @@ test('oak_blob_require accepts the three profiles and names every missing variab
     assert.match(result.stderr, pattern);
     noSecret(result);
   }
+});
+
+test('oak_blob_default_local gives an unconfigured cluster the file store under its root and leaves a cloud store alone', () => {
+  const store = (env, root = '/tmp/oak-root/') => lib(`oak_blob_default_local "${root}"; printf '%s|%s|%s' "$OAK_BLOB_BACKEND" "\${OAK_BLOB_FILE_PATH:-}" "$(oak_blob_identity)"`, env).stdout;
+  assert.equal(store({}), 'file|/tmp/oak-root/blobs|file|/tmp/oak-root/blobs');
+  assert.equal(store({ OAK_BLOB_BACKEND: 'file' }), 'file|/tmp/oak-root/blobs|file|/tmp/oak-root/blobs');
+  assert.equal(store({ OAK_BLOB_FILE_PATH: '/srv/blobs' }), 'file|/srv/blobs|file|/srv/blobs', 'an explicit directory is kept');
+  assert.equal(store({ OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_BUCKET: 'dev' }), 'aws||aws|s3|dev', 'a cloud store is not touched');
+  assert.notEqual(store({}, '/tmp/a'), store({}, '/tmp/b'), 'two roots are two stores');
 });
 
 test('oak_blob_refuse_secret_java_opts refuses secrets on the command line and names only the option', () => {
@@ -130,14 +144,19 @@ async function stubbedTree() {
   return dir;
 }
 
-test('start-3x2/start-3x3 refuse unconfigured or shared stores before any cluster starts', async () => {
+test('start-3x2/start-3x3 give each cluster its own store and refuse shared ones before any cluster starts', async () => {
   const dir = await stubbedTree();
   try {
     const run = (script, env) => spawnSync('bash', [path.join(dir, 'lifecycle', script)], { encoding: 'utf8', env: cleanEnv({ HOME: dir, ...env }) });
-    const unset = run('start-3x2.sh', {});
-    assert.equal(unset.status, 1);
-    assert.match(`${unset.stdout}${unset.stderr}`, /Missing: OAK_BLOB_BACKEND/);
-    assert.doesNotMatch(unset.stdout, /would start/);
+    const unset = run('start-3x3.sh', {});
+    assert.equal(unset.status, 0, 'unconfigured clusters each use <their root>/blobs');
+    assert.equal(unset.stdout.split('\n').filter((line) => line.startsWith('would start')).length, 3);
+
+    const sharedDir = run('start-3x2.sh', { OAK_BLOB_FILE_PATH: '/tmp/one-dir' });
+    assert.equal(sharedDir.status, 1);
+    assert.match(sharedDir.stderr, /cluster-a and cluster-b resolve to the same blob store \(directory \/tmp\/one-dir\)/);
+    assert.match(sharedDir.stderr, /unset OAK_BLOB_FILE_PATH/);
+    assert.doesNotMatch(sharedDir.stdout, /would start/);
 
     const aws = { OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_BUCKET: 'dev', OAK_BLOB_AWS_ACCESS_KEY_ID: 'AKID', OAK_BLOB_AWS_SECRET_ACCESS_KEY: SECRET };
     const shared = run('start-3x2.sh', aws);
@@ -160,15 +179,20 @@ test('start-3x2/start-3x3 refuse unconfigured or shared stores before any cluste
   }
 });
 
-test('start-cluster.sh fails fast, naming the missing variable, before touching anything', async () => {
+test('start-cluster.sh defaults to <root>/blobs and fails fast on a bad store before touching anything', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'oak-blob-start-'));
   try {
     // Belt and braces: a jar that does not exist stops the script right after the blob check.
     const env = cleanEnv({ HOME: root, CLUSTER_RUNTIME_ROOT: root, OAK_CONSENSUS_JAR: path.join(root, 'missing.jar'), OAK_VALIDATOR_HTTP_BASE_PORT: '1' });
     const unset = spawnSync('bash', [path.join(lifecycleDir, 'start-cluster.sh'), '--no-caffeinate'], { encoding: 'utf8', env });
     assert.equal(unset.status, 1);
-    assert.match(unset.stderr, /Missing: OAK_BLOB_BACKEND/);
-    assert.doesNotMatch(unset.stdout, /missing\.jar/, 'refused before the jar check');
+    assert.ok(unset.stdout.includes(`Blob storage: file path=${root}/blobs`), unset.stdout);
+    assert.match(unset.stdout, /missing\.jar/, 'past the blob check, stopped by the jar check');
+
+    const relative = spawnSync('bash', [path.join(lifecycleDir, 'start-cluster.sh'), '--no-caffeinate'], { encoding: 'utf8', env: { ...env, OAK_BLOB_FILE_PATH: 'blobs' } });
+    assert.equal(relative.status, 1);
+    assert.match(relative.stderr, /OAK_BLOB_FILE_PATH must be an absolute path/);
+    assert.doesNotMatch(relative.stdout, /missing\.jar/, 'refused before the jar check');
 
     const secretOpt = spawnSync('bash', [path.join(lifecycleDir, 'start-cluster.sh')], {
       encoding: 'utf8', env: { ...env, OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_BUCKET: 'b', EXTRA_JAVA_OPTS: `-Doak.blob.aws.secretAccessKey=${SECRET}` },
@@ -190,11 +214,24 @@ test('start-cluster.sh records the store by name only and refuses to relaunch a 
     for (const sub of ['lifecycle', 'debug', 'monitoring']) await cp(path.join(validatorsDir, sub), path.join(tree, sub), { recursive: true });
     const marker = path.join(dir, 'launched.txt');
     await writeFile(path.join(tree, 'debug/run-validator-node.sh'),
-      `#!/bin/bash\necho "node=$1 bucket=$OAK_BLOB_AWS_BUCKET secret=\${OAK_BLOB_AWS_SECRET_ACCESS_KEY:+set}" >> "${marker}"\n`);
+      `#!/bin/bash\necho "node=$1 path=\${OAK_BLOB_FILE_PATH:-} bucket=\${OAK_BLOB_AWS_BUCKET:-} secret=\${OAK_BLOB_AWS_SECRET_ACCESS_KEY:+set}" >> "${marker}"\n`);
     await chmod(path.join(tree, 'debug/run-validator-node.sh'), 0o755);
-    const root = path.join(dir, 'root');
-    await mkdir(path.join(root, 'pids'), { recursive: true });
-    await writeFile(path.join(root, 'cluster-keystore.properties'), 'walletAddress=0x00000000000000000000000000000000000000aa\n');
+    const newRoot = async (name) => {
+      const root = path.join(dir, name);
+      await mkdir(path.join(root, 'pids'), { recursive: true });
+      await writeFile(path.join(root, 'cluster-keystore.properties'), 'walletAddress=0x00000000000000000000000000000000000000aa\n');
+      return root;
+    };
+    const launchedLines = async () => {
+      const deadline = Date.now() + 10_000;
+      let launched = '';
+      while (Date.now() < deadline && launched.trim().split('\n').length < 3) {
+        launched = await readFile(marker, 'utf8').catch(() => '');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return launched.trim().split('\n').sort();
+    };
+    const root = await newRoot('root');
     const record = path.join(root, 'pids/cluster-launch.env');
     await writeFile(record, '# old\nOAK_CLUSTER_SIZE=3\nOAK_BLOB_BACKEND=aws\nOAK_BLOB_AWS_BUCKET=recorded\nOAK_BLOB_AWS_REGION=us-east-1\nOAK_BLOB_AWS_ENDPOINT=\n');
     const port = await freePort();
@@ -210,6 +247,11 @@ test('start-cluster.sh records the store by name only and refuses to relaunch a 
     assert.match(result.output, /This cluster was launched with OAK_BLOB_AWS_BUCKET=recorded; this start would use OAK_BLOB_AWS_BUCKET=other/);
     await assert.rejects(readFile(marker), 'no validator was launched');
 
+    result = await start({ OAK_BLOB_BACKEND: '' });
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /launched with OAK_BLOB_BACKEND=aws; this start would use OAK_BLOB_BACKEND=file/, 'the default does not move a bucket cluster');
+    await assert.rejects(readFile(marker), 'no validator was launched');
+
     result = await start({ OAK_BLOB_AWS_BUCKET: 'recorded' });
     assert.equal(result.code, 0, result.output);
     assert.ok(!result.output.includes(SECRET), 'no secret in the output');
@@ -218,13 +260,15 @@ test('start-cluster.sh records the store by name only and refuses to relaunch a 
       assert.ok(text.split('\n').includes(line), `${line} in ${text}`);
     }
     assert.ok(!text.includes(SECRET) && !text.includes('ACCESS_KEY'), 'credentials are never recorded');
-    const deadline = Date.now() + 10_000;
-    let launched = '';
-    while (Date.now() < deadline && launched.trim().split('\n').length < 3) {
-      launched = await readFile(marker, 'utf8').catch(() => '');
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.deepEqual(launched.trim().split('\n').sort(), [0, 1, 2].map((n) => `node=${n} bucket=recorded secret=set`), 'members inherit the store and its credentials');
+    assert.deepEqual(await launchedLines(), [0, 1, 2].map((n) => `node=${n} path= bucket=recorded secret=set`), 'members inherit the store and its credentials');
+
+    await rm(marker);
+    const fileRoot = await newRoot('file-root');
+    result = await start({ CLUSTER_RUNTIME_ROOT: fileRoot, OAK_BLOB_BACKEND: '', OAK_BLOB_AWS_ACCESS_KEY_ID: '', OAK_BLOB_AWS_SECRET_ACCESS_KEY: '' });
+    assert.equal(result.code, 0, result.output);
+    const fileRecord = (await readFile(path.join(fileRoot, 'pids/cluster-launch.env'), 'utf8')).split('\n');
+    for (const line of ['OAK_BLOB_BACKEND=file', `OAK_BLOB_FILE_PATH=${fileRoot}/blobs`]) assert.ok(fileRecord.includes(line), `${line} in the record`);
+    assert.deepEqual(await launchedLines(), [0, 1, 2].map((n) => `node=${n} path=${fileRoot}/blobs bucket= secret=`), 'every member shares <root>/blobs');
   } finally {
     await rm(dir, { force: true, recursive: true });
   }
@@ -326,20 +370,20 @@ test('member.sh restarts a member on the recorded blob store and refuses another
   await writeFile(stub, [
     '#!/bin/bash',
     'port=$((OAK_VALIDATOR_HTTP_BASE_PORT + $1 * OAK_VALIDATOR_HTTP_PORT_STEP))',
-    'exec node -e "require(\'http\').createServer((q,s)=>{s.end(JSON.stringify({backend:process.env.OAK_BLOB_BACKEND??null,bucket:process.env.OAK_BLOB_AWS_BUCKET??null,region:process.env.OAK_BLOB_AWS_REGION??null,secret:Boolean(process.env.OAK_BLOB_AWS_SECRET_ACCESS_KEY)}))}).listen(Number(process.argv[1]),\'127.0.0.1\')" "$port" --store "$CLUSTER_RUNTIME_ROOT/validator-$1"',
+    'exec node -e "require(\'http\').createServer((q,s)=>{s.end(JSON.stringify({backend:process.env.OAK_BLOB_BACKEND??null,path:process.env.OAK_BLOB_FILE_PATH??null,bucket:process.env.OAK_BLOB_AWS_BUCKET??null,region:process.env.OAK_BLOB_AWS_REGION??null,secret:Boolean(process.env.OAK_BLOB_AWS_SECRET_ACCESS_KEY)}))}).listen(Number(process.argv[1]),\'127.0.0.1\')" "$port" --store "$CLUSTER_RUNTIME_ROOT/validator-$1"',
     '',
   ].join('\n'));
   await chmod(stub, 0o755);
   const env = cleanEnv({ CLUSTER_RUNTIME_ROOT: root, HOME: root, STOP_WAIT_SECONDS: '5', VALIDATOR_SCRIPT: stub, OAK_BLOB_AWS_SECRET_ACCESS_KEY: SECRET, OAK_BLOB_AWS_ACCESS_KEY_ID: 'AKID' });
   const member = path.join(lifecycleDir, 'member.sh');
-  await writeFile(path.join(root, 'pids/cluster-launch.env'), [
-    '# test', 'OAK_CLUSTER_SIZE=3', `OAK_VALIDATOR_HTTP_BASE_PORT=${port}`, 'OAK_VALIDATOR_HTTP_PORT_STEP=2',
-    'OAK_BLOB_BACKEND=aws', 'OAK_BLOB_AWS_BUCKET=recorded-bucket', 'OAK_BLOB_AWS_REGION=us-east-1', 'OAK_BLOB_AWS_ENDPOINT=', '',
+  const writeRecord = (blobLines) => writeFile(path.join(root, 'pids/cluster-launch.env'), [
+    '# test', 'OAK_CLUSTER_SIZE=3', `OAK_VALIDATOR_HTTP_BASE_PORT=${port}`, 'OAK_VALIDATOR_HTTP_PORT_STEP=2', ...blobLines, '',
   ].join('\n'));
+  await writeRecord(['OAK_BLOB_BACKEND=aws', 'OAK_BLOB_AWS_BUCKET=recorded-bucket', 'OAK_BLOB_AWS_REGION=us-east-1', 'OAK_BLOB_AWS_ENDPOINT=']);
   try {
     let result = await runAsync([member, 'start', '0'], env);
     assert.equal(result.code, 0, result.output);
-    assert.deepEqual(await reported(port), { backend: 'aws', bucket: 'recorded-bucket', region: 'us-east-1', secret: true });
+    assert.deepEqual(await reported(port), { backend: 'aws', path: null, bucket: 'recorded-bucket', region: 'us-east-1', secret: true });
     result = await runAsync([member, 'stop', '0'], env);
     assert.equal(result.code, 0, result.output);
 
@@ -350,6 +394,16 @@ test('member.sh restarts a member on the recorded blob store and refuses another
     assert.equal(result.code, 1, 'an R2 endpoint is another store than the recorded S3 bucket');
     assert.match(result.output, /launched with OAK_BLOB_AWS_ENDPOINT=<unset>/);
     assert.ok(!result.output.includes(SECRET));
+
+    await writeRecord(['OAK_BLOB_BACKEND=file', 'OAK_BLOB_FILE_PATH=/srv/cluster/blobs']);
+    result = await runAsync([member, 'start', '0'], env);
+    assert.equal(result.code, 0, result.output);
+    assert.deepEqual(await reported(port), { backend: 'file', path: '/srv/cluster/blobs', bucket: null, region: null, secret: true });
+    result = await runAsync([member, 'stop', '0'], env);
+    assert.equal(result.code, 0, result.output);
+    result = await runAsync([member, 'start', '0'], { ...env, OAK_BLOB_FILE_PATH: '/srv/other' });
+    assert.equal(result.code, 1, 'another directory is another store');
+    assert.match(result.output, /OAK_BLOB_FILE_PATH=\/srv\/other in your environment, but this cluster was launched with OAK_BLOB_FILE_PATH=\/srv\/cluster\/blobs/);
   } finally {
     try {
       const pid = Number((await readFile(path.join(root, 'pids/validator-0.pid'), 'utf8')).trim());
@@ -362,7 +416,7 @@ test('member.sh restarts a member on the recorded blob store and refuses another
 });
 
 // A stand-in validator for the read-back checks: one committed binary node and its blob.
-async function blobValidator({ signing, corrupt = false } = {}) {
+async function blobValidator({ signing, corrupt = false, storeType = 'aws' } = {}) {
   const bytes = Buffer.from('binary payload for the read-back check '.repeat(600));
   const sha = createHash('sha256').update(bytes).digest('hex');
   const blobId = `${sha}#${bytes.length}`;
@@ -371,7 +425,7 @@ async function blobValidator({ signing, corrupt = false } = {}) {
     const url = new URL(req.url, 'http://x');
     seen.push(`${req.method} ${url.pathname}`);
     const json = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
-    if (url.pathname === '/health') return json(200, { blobStoreActive: true, blobStoreType: 'aws' });
+    if (url.pathname === '/health') return json(200, { blobStoreActive: true, blobStoreType: storeType });
     if (url.pathname === '/api/explore') {
       return json(200, { properties: { 'jcr:blobId': blobId, 'jcr:data': `[Binary: ${bytes.length} bytes, id=${blobId}]`, 'oak:binaryStorageMode': 'validator' } });
     }
@@ -418,9 +472,10 @@ test('the binary read-back checks use the signed download URL and compare sha256
     assert.ok(validator.seen.includes(`GET /v1/binary/download-url/${validator.blobId.split('#')[0]}%23${validator.bytes.length}`), validator.seen.join('\n'));
     await validator.close();
 
-    validator = await blobValidator({ signing: false });
+    validator = await blobValidator({ signing: false, storeType: 'file' });
     result = await check(validator);
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /Blob store active \(file\)/);
     assert.match(result.stdout, /issues no signed URLs: Set the signing keys/);
     result = await check(validator, { REQUIRE_SIGNED_URL: 'true' });
     assert.equal(result.status, 1, 'REQUIRE_SIGNED_URL=true makes the missing signature a failure');

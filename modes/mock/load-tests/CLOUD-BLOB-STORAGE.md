@@ -1,10 +1,10 @@
-# Binaries in Load Tests: Cloud Blob Storage
+# Binaries in Load Tests: Blob Storage
 
-Validators keep structured content in Oak segments and large binaries in one cloud bucket or
-container per cluster: AWS S3, Cloudflare R2 (S3-compatible) or Azure Blob. Every member of a
-cluster shares that store and keeps its own local cache under its store directory. Configuration
-(`OAK_BLOB_BACKEND` and friends) comes from your shell; see `../validators/README.md`,
-"Cloud blob storage".
+Validators keep structured content in Oak segments and large binaries in one store per cluster: a
+directory the members share on this host (the default, `<runtime root>/blobs`), or one cloud bucket or
+container: AWS S3, Cloudflare R2 (S3-compatible) or Azure Blob. Every member of a cluster shares that
+store; with a cloud store each keeps its own local cache under its store directory. A cloud store
+(`OAK_BLOB_BACKEND` and friends) comes from your shell; see `../validators/README.md`, "Blob storage".
 
 ## Write path
 

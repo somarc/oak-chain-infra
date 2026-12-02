@@ -333,6 +333,7 @@ echo ""
 
 # The validator reads OAK_BLOB_* (and the AWS SDK's AWS_*) from the environment it inherits:
 # no blob setting is passed as a -D option, so no secret shows up in ps.
+oak_blob_default_local "$HOME/oak-chain"
 echo "Blob Storage: $(oak_blob_describe)"
 if ! oak_blob_require; then
     exit 1
