@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../validators/lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../validators/lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOCK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$MOCK_DIR/validators/lifecycle"
@@ -33,7 +37,7 @@ CAPTURE_DIR="${LOG_DIR}/e2e-namespace-accepted-${RUN_TS}"
 
 api_get() {
   local path="$1"
-  curl -s "${VALIDATOR_URL}${path}"
+  oak_vcurl -s "${VALIDATOR_URL}${path}"
 }
 
 queue_snapshot_line() {
@@ -87,7 +91,7 @@ wait_for_queue_empty() {
 }
 
 cluster_is_running() {
-  curl -s --max-time 2 "${VALIDATOR_URL}/v1/proposals/queue/stats" \
+  oak_vcurl -s --max-time 2 "${VALIDATOR_URL}/v1/proposals/queue/stats" \
     | jq -e 'type == "object" and ((.pendingCount // null) != null or (.batchQueueSize // null) != null)' \
     >/dev/null 2>&1
 }

@@ -2,12 +2,14 @@
 // handling (307/308 keep method and body, as the validators' leader redirect expects),
 // and failures reported as status 0 rather than thrown. Callers decide what UNKNOWN means.
 
+import { validatorAuthToken } from '../validator-auth.mjs';
+
 const REDIRECTS_PRESERVING_METHOD = new Set([307, 308]);
 
-export function createHttp({ fetchImpl = globalThis.fetch, timeoutMs = 3_000 } = {}) {
+export function createHttp({ authToken = validatorAuthToken(), fetchImpl = globalThis.fetch, timeoutMs = 3_000 } = {}) {
   async function request(url, { form = null, headers = {}, maxRedirects = 3, method = 'GET', timeout = timeoutMs } = {}) {
     const body = form ? new URLSearchParams(form).toString() : undefined;
-    const requestHeaders = { Accept: 'application/json', ...headers };
+    const requestHeaders = { Accept: 'application/json', ...(authToken ? { Authorization: authToken } : {}), ...headers };
     if (form) requestHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
     const hops = [];
     let target = url;

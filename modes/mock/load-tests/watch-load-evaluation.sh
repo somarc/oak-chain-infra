@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../validators/lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../validators/lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 OPS_BASE="${OPS_BASE:-http://127.0.0.1:8787}"
 HOST_BASE="${HOST_BASE:-http://127.0.0.1}"
 LEADER_BASE="${LEADER_BASE:-}"
@@ -132,8 +136,8 @@ while [ "$(date +%s)" -lt "$end_ts" ]; do
   epoch_s="$(date +%s)"
   timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-  overview_json="$(curl -s "$OPS_BASE/ops/v1/overview" || true)"
-  signals_json="$(curl -s "$OPS_BASE/ops/v1/signals" || true)"
+  overview_json="$(oak_vcurl -s "$OPS_BASE/ops/v1/overview" || true)"
+  signals_json="$(oak_vcurl -s "$OPS_BASE/ops/v1/signals" || true)"
   if [ -z "$overview_json" ] || [ -z "$signals_json" ]; then
     sleep "$INTERVAL_SECONDS"
     continue
@@ -154,7 +158,7 @@ while [ "$(date +%s)" -lt "$end_ts" ]; do
     leader_url="$HOST_BASE:$leader_port"
   fi
 
-  queue_json="$(curl -s "$leader_url/v1/proposals/queue/stats" || true)"
+  queue_json="$(oak_vcurl -s "$leader_url/v1/proposals/queue/stats" || true)"
   if [ -z "$queue_json" ]; then
     sleep "$INTERVAL_SECONDS"
     continue

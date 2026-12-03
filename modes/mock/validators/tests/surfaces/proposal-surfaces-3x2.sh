@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TESTS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$TESTS_DIR/../lifecycle"
@@ -219,14 +223,14 @@ current_role_on_port() {
   local port="$1"
   local body
   local role
-  body="$(curl -s "http://127.0.0.1:${port}/v1/consensus/status" || true)"
+  body="$(oak_vcurl -s "http://127.0.0.1:${port}/v1/consensus/status" || true)"
   role="$(json_field "$body" "currentRole")"
   if [ -n "$role" ]; then
     printf '%s\n' "$role"
     return 0
   fi
 
-  body="$(curl -s "http://127.0.0.1:${port}/health" || true)"
+  body="$(oak_vcurl -s "http://127.0.0.1:${port}/health" || true)"
   json_field "$body" "currentRole"
 }
 
@@ -333,7 +337,7 @@ submit_write_request() {
   header_file="$(mktemp)"
 
   while :; do
-    REQUEST_STATUS="$(curl -s -D "$header_file" -o "$body_file" -w "%{http_code}" \
+    REQUEST_STATUS="$(oak_vcurl -s -D "$header_file" -o "$body_file" -w "%{http_code}" \
       -X POST "${base_url}/v1/propose-write" \
       -H "Content-Type: application/x-www-form-urlencoded" \
       --data-binary "$form" || echo "000")"
@@ -379,7 +383,7 @@ submit_delete_request() {
   header_file="$(mktemp)"
 
   while :; do
-    REQUEST_STATUS="$(curl -s -D "$header_file" -o "$body_file" -w "%{http_code}" \
+    REQUEST_STATUS="$(oak_vcurl -s -D "$header_file" -o "$body_file" -w "%{http_code}" \
       -X POST "${base_url}/v1/propose-delete" \
       -H "Content-Type: application/x-www-form-urlencoded" \
       --data-binary "$form" || echo "000")"
@@ -435,7 +439,7 @@ wait_operation_committed() {
   while [ "$SECONDS" -le "$deadline" ]; do
     local body
     local state
-    body="$(curl -s "${base_url}/v1/ops/operations/${operation_id}" || true)"
+    body="$(oak_vcurl -s "${base_url}/v1/ops/operations/${operation_id}" || true)"
     state="$(json_field "$body" "state")"
     case "$state" in
       COMMITTED)
@@ -455,7 +459,7 @@ wait_operation_committed() {
 queue_is_empty_on_port() {
   local port="$1"
   local body
-  body="$(curl -s "http://127.0.0.1:${port}/v1/proposals/queue/stats" || true)"
+  body="$(oak_vcurl -s "http://127.0.0.1:${port}/v1/proposals/queue/stats" || true)"
   printf '%s' "$body" | jq -e '
     (.pendingCount // 0) == 0 and
     (.batchQueueSize // 0) == 0 and

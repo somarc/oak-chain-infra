@@ -125,6 +125,7 @@ test('member.sh restores EXTRA_JAVA_OPTS from the launch record, and tolerates r
     '',
   ].join('\n'));
   await chmod(stub, 0o755);
+  await writeFile(path.join(root, 'auth-token'), 'member-token\n', { mode: 0o600 });
   const env = {
     ...process.env,
     CLUSTER_RUNTIME_ROOT: root,
@@ -136,7 +137,8 @@ test('member.sh restores EXTRA_JAVA_OPTS from the launch record, and tolerates r
     delete env[key];
   }
   const record = path.join(root, 'pids/cluster-launch.env');
-  const membership = ['OAK_CLUSTER_SIZE=3', `OAK_VALIDATOR_HTTP_BASE_PORT=${port}`, 'OAK_VALIDATOR_HTTP_PORT_STEP=2'];
+  const membership = ['OAK_CLUSTER_SIZE=3', `OAK_VALIDATOR_HTTP_BASE_PORT=${port}`, 'OAK_VALIDATOR_HTTP_PORT_STEP=2',
+    'OAK_VALIDATOR_AUTH=file', `OAK_VALIDATOR_AUTH_TOKEN_FILE=${path.join(root, 'auth-token')}`];
 
   try {
     assert.equal(writeRecord(record, ...membership, `EXTRA_JAVA_OPTS=${SHARDED_OPTS}`).status, 0);

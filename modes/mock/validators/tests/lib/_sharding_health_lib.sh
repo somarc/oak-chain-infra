@@ -16,6 +16,10 @@
 #       answers 404 for remote paths, so "absent everywhere" would pass vacuously.
 # Both fail fast when the runtime does not report per-mount health.
 
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SHARDING_HEALTH_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sharding_health.py"
 SHARDING_HEALTH_HOST="${SHARDING_HEALTH_HOST:-http://127.0.0.1}"
 SHARDING_HEALTH_POLL_SECONDS="${SHARDING_HEALTH_POLL_SECONDS:-1}"
@@ -23,7 +27,7 @@ SHARDING_HEALTH_POLL_SECONDS="${SHARDING_HEALTH_POLL_SECONDS:-1}"
 sharding_health_check() {
   local port="$1"
   shift
-  { curl -s --max-time 5 "${SHARDING_HEALTH_HOST}:${port}/health" 2>/dev/null || true; } \
+  { oak_vcurl -s --max-time 5 "${SHARDING_HEALTH_HOST}:${port}/health" 2>/dev/null || true; } \
     | python3 "$SHARDING_HEALTH_PY" "$@"
 }
 
@@ -166,7 +170,7 @@ submit_write() {
   }
 
   while :; do
-    REQUEST_STATUS="$(curl -s -D "$header_file" -o "$body_file" -w "%{http_code}" \
+    REQUEST_STATUS="$(oak_vcurl -s -D "$header_file" -o "$body_file" -w "%{http_code}" \
       -X POST "${base_url}/v1/propose-write" \
       -H "Content-Type: application/x-www-form-urlencoded" \
       --data-binary "$form" || echo "000")"
@@ -191,14 +195,14 @@ current_role_on_port() {
   local port="$1"
   local body
   local role
-  body="$(curl -s "http://127.0.0.1:${port}/v1/consensus/status" || true)"
+  body="$(oak_vcurl -s "http://127.0.0.1:${port}/v1/consensus/status" || true)"
   role="$(extract_json_field "$body" "currentRole")"
   if [ -n "$role" ]; then
     printf '%s\n' "$role"
     return 0
   fi
 
-  body="$(curl -s "http://127.0.0.1:${port}/health" || true)"
+  body="$(oak_vcurl -s "http://127.0.0.1:${port}/health" || true)"
   extract_json_field "$body" "currentRole"
 }
 
@@ -279,7 +283,7 @@ wallet_contains_message() {
   local wallet="$2"
   local expected_message="$3"
   local body
-  body="$(curl -s "http://127.0.0.1:${port}/v1/wallets/content?wallet=${wallet}" || true)"
+  body="$(oak_vcurl -s "http://127.0.0.1:${port}/v1/wallets/content?wallet=${wallet}" || true)"
   case "$body" in
     *"\"message\":\"${expected_message}\""*)
       return 0
@@ -308,7 +312,7 @@ wait_for_wallet_message() {
 
   echo "❌ ${label}: timed out waiting for '${expected_message}' on port ${port}"
   local body
-  body="$(curl -s "http://127.0.0.1:${port}/v1/wallets/content?wallet=${wallet}" || true)"
+  body="$(oak_vcurl -s "http://127.0.0.1:${port}/v1/wallets/content?wallet=${wallet}" || true)"
   if [ -n "$body" ]; then
     echo "   body: ${body}"
   fi

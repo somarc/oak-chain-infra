@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MONITOR_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -72,15 +76,15 @@ capture_snapshot() {
     echo "ports=${PORTS[*]}"
   } > "$cap_dir/summary.env"
 
-  curl -s "$OPS_BASE/ops/v1/overview" > "$cap_dir/ops-overview.json" 2>/dev/null || true
-  curl -s "$OPS_BASE/ops/v1/signals" > "$cap_dir/ops-signals.json" 2>/dev/null || true
-  curl -s "$OPS_BASE/ops/v1/queue" > "$cap_dir/ops-queue.json" 2>/dev/null || true
-  curl -s "$OPS_BASE/ops/v1/proposals" > "$cap_dir/ops-proposals.json" 2>/dev/null || true
+  oak_vcurl -s "$OPS_BASE/ops/v1/overview" > "$cap_dir/ops-overview.json" 2>/dev/null || true
+  oak_vcurl -s "$OPS_BASE/ops/v1/signals" > "$cap_dir/ops-signals.json" 2>/dev/null || true
+  oak_vcurl -s "$OPS_BASE/ops/v1/queue" > "$cap_dir/ops-queue.json" 2>/dev/null || true
+  oak_vcurl -s "$OPS_BASE/ops/v1/proposals" > "$cap_dir/ops-proposals.json" 2>/dev/null || true
 
   for port in "${PORTS[@]}"; do
-    curl -s "$HOST_BASE:$port/health" > "$cap_dir/validator-${port}-health.json" 2>/dev/null || true
-    curl -s "$HOST_BASE:$port/v1/proposals/queue/stats" > "$cap_dir/validator-${port}-queue-stats.json" 2>/dev/null || true
-    curl -s "$HOST_BASE:$port/v1/consensus/status" > "$cap_dir/validator-${port}-consensus-status.json" 2>/dev/null || true
+    oak_vcurl -s "$HOST_BASE:$port/health" > "$cap_dir/validator-${port}-health.json" 2>/dev/null || true
+    oak_vcurl -s "$HOST_BASE:$port/v1/proposals/queue/stats" > "$cap_dir/validator-${port}-queue-stats.json" 2>/dev/null || true
+    oak_vcurl -s "$HOST_BASE:$port/v1/consensus/status" > "$cap_dir/validator-${port}-consensus-status.json" 2>/dev/null || true
   done
 
   local jstack_root="$cap_dir/jstack"
@@ -115,8 +119,8 @@ observer_loop() {
     local verifier_wait_max
     now_epoch="$(date +%s)"
 
-    overview="$(curl -s "$OPS_BASE/ops/v1/overview" || true)"
-    signals="$(curl -s "$OPS_BASE/ops/v1/signals" || true)"
+    overview="$(oak_vcurl -s "$OPS_BASE/ops/v1/overview" || true)"
+    signals="$(oak_vcurl -s "$OPS_BASE/ops/v1/signals" || true)"
     if [ -z "$overview" ] || [ -z "$signals" ]; then
       sleep "$OBSERVER_INTERVAL_SECONDS"
       continue

@@ -109,6 +109,37 @@ load_launch_record() {
 
 load_launch_record
 
+# The validator API token (lib/validator-auth.sh): a member restarts with the token its peers were launched with.
+record_value() { [ -f "$LAUNCH_RECORD" ] && awk -v k="$1" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$LAUNCH_RECORD"; }
+require_recorded_auth() {
+  [ -f "$LAUNCH_RECORD" ] || return 0
+  case "$(record_value OAK_VALIDATOR_AUTH)" in
+    file)
+      unset OAK_VALIDATOR_AUTH_TOKEN
+      export OAK_VALIDATOR_AUTH_TOKEN_FILE="$(record_value OAK_VALIDATOR_AUTH_TOKEN_FILE)"
+      if [ ! -s "$OAK_VALIDATOR_AUTH_TOKEN_FILE" ]; then
+        echo "❌ This cluster was launched with the token in $OAK_VALIDATOR_AUTH_TOKEN_FILE, which is gone. A new token"
+        echo "   would not match its peers'. Restore the file, or stop the whole cluster and relaunch it."
+        exit 1
+      fi
+      ;;
+    environment)
+      if [ -z "${OAK_VALIDATOR_AUTH_TOKEN:-}" ]; then
+        echo "❌ This cluster was launched with OAK_VALIDATOR_AUTH_TOKEN from the environment ($LAUNCH_RECORD)."
+        echo "   Export the same value, or stop the whole cluster and relaunch it with start-cluster.sh."
+        exit 1
+      fi
+      ;;
+    *)
+      echo "❌ This cluster was launched without a validator auth token ($LAUNCH_RECORD). A member restarted"
+      echo "   now would require a token its peers do not send. Stop the whole cluster and relaunch it with"
+      echo "   start-cluster.sh."
+      exit 1
+      ;;
+  esac
+}
+require_recorded_auth
+
 CLUSTER_SIZE="${OAK_CLUSTER_SIZE:-3}"
 HTTP_BASE_PORT="${OAK_VALIDATOR_HTTP_BASE_PORT:-8090}"
 HTTP_PORT_STEP="${OAK_VALIDATOR_HTTP_PORT_STEP:-2}"

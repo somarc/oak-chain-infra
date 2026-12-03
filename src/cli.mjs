@@ -9,6 +9,7 @@ import { formatSummary, listCampaigns, listSuites, runCampaign, runSuite } from 
 import { runMockConsole } from './mock-console.mjs';
 import { runTx } from './tx-cli.mjs';
 import { runOpsBoard } from './ops-tui.mjs';
+import { validatorAuthToken } from './validator-auth.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -212,6 +213,7 @@ function resolveAuthToken(options) {
       || process.env.OAK_VALIDATOR_AUTH_TOKEN
       || process.env.OAK_OPS_API_AUTH_TOKEN
       || process.env.OPS_API_AUTH_TOKEN
+      || validatorAuthToken()
       || '',
   ).trim();
 }

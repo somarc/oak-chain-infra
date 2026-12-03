@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TESTS_DIR="$(cd "$LIB_DIR/.." && pwd)"
 LIFECYCLE_DIR="${LIFECYCLE_DIR:-$(cd "$TESTS_DIR/../lifecycle" && pwd)}"
@@ -18,7 +22,6 @@ HOST="${HOST:-http://127.0.0.1}"
 OAK_CLUSTER_SIZE="${OAK_CLUSTER_SIZE:-3}"
 OAK_VALIDATOR_HTTP_BASE_PORT="${OAK_VALIDATOR_HTTP_BASE_PORT:-8090}"
 OAK_VALIDATOR_HTTP_PORT_STEP="${OAK_VALIDATOR_HTTP_PORT_STEP:-2}"
-OAK_VALIDATOR_AUTH_TOKEN="${OAK_VALIDATOR_AUTH_TOKEN:-}"
 WRITE_WAIT_SECONDS="${WRITE_WAIT_SECONDS:-90}"
 ELECTION_WAIT_SECONDS="${ELECTION_WAIT_SECONDS:-60}"
 REJOIN_WAIT_SECONDS="${REJOIN_WAIT_SECONDS:-90}"
@@ -31,10 +34,8 @@ for node in $(seq 0 $((OAK_CLUSTER_SIZE - 1))); do
   PORTS+=($((OAK_VALIDATOR_HTTP_BASE_PORT + (node * OAK_VALIDATOR_HTTP_PORT_STEP))))
 done
 
+# oak_vcurl sends the validator token (lib/validator-auth.sh); HEADER_ARGS stays for extra headers.
 HEADER_ARGS=()
-if [ -n "$OAK_VALIDATOR_AUTH_TOKEN" ]; then
-  HEADER_ARGS+=(-H "Authorization: Bearer ${OAK_VALIDATOR_AUTH_TOKEN}")
-fi
 
 log() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
@@ -92,9 +93,9 @@ http_code() {
   body_file=$(mktemp)
   local code
   if [ "${#HEADER_ARGS[@]}" -gt 0 ]; then
-    code=$(curl -s -o "$body_file" -w "%{http_code}" "${HEADER_ARGS[@]}" "$url" || echo "000")
+    code=$(oak_vcurl -s -o "$body_file" -w "%{http_code}" "${HEADER_ARGS[@]}" "$url" || echo "000")
   else
-    code=$(curl -s -o "$body_file" -w "%{http_code}" "$url" || echo "000")
+    code=$(oak_vcurl -s -o "$body_file" -w "%{http_code}" "$url" || echo "000")
   fi
   rm -f "$body_file"
   echo "$code"
@@ -103,9 +104,9 @@ http_code() {
 fetch_json() {
   local url=$1
   if [ "${#HEADER_ARGS[@]}" -gt 0 ]; then
-    curl -s "${HEADER_ARGS[@]}" "$url"
+    oak_vcurl -s "${HEADER_ARGS[@]}" "$url"
   else
-    curl -s "$url"
+    oak_vcurl -s "$url"
   fi
 }
 
@@ -359,7 +360,7 @@ submit_write() {
     return 1
   fi
   local response
-  response=$(curl -s -w "\n%{http_code}" -X POST "$base/v1/propose-write" \
+  response=$(oak_vcurl -s -w "\n%{http_code}" -X POST "$base/v1/propose-write" \
     ${HEADER_ARGS[@]+"${HEADER_ARGS[@]}"} \
     -H "Content-Type: application/x-www-form-urlencoded" \
     --data-binary "$form")
@@ -386,7 +387,7 @@ submit_delete() {
     return 1
   fi
   local response
-  response=$(curl -s -w "\n%{http_code}" -X POST "$base/v1/propose-delete" \
+  response=$(oak_vcurl -s -w "\n%{http_code}" -X POST "$base/v1/propose-delete" \
     ${HEADER_ARGS[@]+"${HEADER_ARGS[@]}"} \
     -H "Content-Type: application/x-www-form-urlencoded" \
     --data-binary "$form")

@@ -1,6 +1,10 @@
 #!/bin/bash
 set -e
 
+# shellcheck source=../validators/lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../validators/lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 LOG_DIR="${LOG_DIR:-$HOME/oak-chain/logs}"
 VALIDATOR_URL="${VALIDATOR_URL:-http://localhost:8090}"
 HTTP_MAX_REDIRECTS="${HTTP_MAX_REDIRECTS:-5}"
@@ -62,7 +66,7 @@ pick_binary_file() {
 }
 
 curl_follow_redirects() {
-    curl \
+    oak_vcurl \
         --location \
         --max-redirs "$HTTP_MAX_REDIRECTS" \
         --connect-timeout "$HTTP_CONNECT_TIMEOUT_SECONDS" \
@@ -96,7 +100,7 @@ find_leader_url() {
     local node=0 port role
     while [ "$node" -lt "$size" ]; do
         port=$((base + node * step))
-        role=$(curl -s --max-time 2 "${host}:${port}/health" 2>/dev/null | python3 -c 'import json,sys
+        role=$(oak_vcurl -s --max-time 2 "${host}:${port}/health" 2>/dev/null | python3 -c 'import json,sys
 try:
     print(json.load(sys.stdin).get("currentRole") or "")
 except Exception:
@@ -146,7 +150,7 @@ submit_delete_proposal() {
 
 resolve_current_leader_url() {
     local consensus_json
-    consensus_json=$(curl -s --max-time 2 "${VALIDATOR_URL}/v1/consensus/status" 2>/dev/null || true)
+    consensus_json=$(oak_vcurl -s --max-time 2 "${VALIDATOR_URL}/v1/consensus/status" 2>/dev/null || true)
     if [ -z "$consensus_json" ]; then
         printf '%s' "$VALIDATOR_URL"
         return

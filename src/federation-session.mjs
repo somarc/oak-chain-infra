@@ -24,6 +24,7 @@ import path from 'node:path';
 import { classifyOperation } from './harness/client.mjs';
 import { STATUS, cell, summarize } from './harness/evidence.mjs';
 import { testKey } from './tx.mjs';
+import { validatorAuthToken } from './validator-auth.mjs';
 
 export { STATUS };
 
@@ -202,6 +203,7 @@ export function createFederationSession(config, {
   sleep = sleepDefault,
 } = {}, { dirName = (stamp) => stamp, initialPhase = 'P0', scenario = 'federation smoke', title = 'Federation 3x2 smoke' } = {}) {
   const opts = { ...DEFAULTS, ...config.options };
+  const authToken = validatorAuthToken(env);
   const problem = federationRootProblem(config.fedRoot, { home: env.HOME, protectedRoots: env.OAK_PROTECTED_ROOTS });
   if (problem) throw new Error(`Refusing ${scenario}: ${problem}`);
   if (!Array.isArray(config.clusters) || config.clusters.length !== 2) throw new Error('config.clusters must hold cluster A and cluster B');
@@ -263,7 +265,7 @@ export function createFederationSession(config, {
     let bytes = null;
     let error = null;
     let body;
-    let requestHeaders = { Accept: 'application/json' };
+    let requestHeaders = { Accept: 'application/json', ...(authToken ? { Authorization: authToken } : {}) };
     if (files) {
       body = new FormData();
       for (const [key, value] of Object.entries(form ?? {})) body.append(key, value);

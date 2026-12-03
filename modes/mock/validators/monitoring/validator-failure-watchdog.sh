@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="${LIFECYCLE_DIR:-$BASE_DIR/lifecycle}"  # sepolia exports its own
@@ -83,16 +87,16 @@ capture_node_postmortem() {
 
   {
     echo "=== /health ==="
-    curl -sS "$HOST:$port/health" || true
+    oak_vcurl -sS "$HOST:$port/health" || true
     echo
     echo "=== /v1/aeron/cluster-state ==="
-    curl -sS "$HOST:$port/v1/aeron/cluster-state" || true
+    oak_vcurl -sS "$HOST:$port/v1/aeron/cluster-state" || true
     echo
     echo "=== /v1/consensus/status ==="
-    curl -sS "$HOST:$port/v1/consensus/status" || true
+    oak_vcurl -sS "$HOST:$port/v1/consensus/status" || true
     echo
     echo "=== /v1/proposals/queue/stats ==="
-    curl -sS "$HOST:$port/v1/proposals/queue/stats" || true
+    oak_vcurl -sS "$HOST:$port/v1/proposals/queue/stats" || true
   } > "$dir/api-snapshot.txt" 2>&1
 
   if command -v lsof >/dev/null 2>&1; then
@@ -142,7 +146,7 @@ watchdog_loop() {
   for i in "${!NODE_IDS[@]}"; do
     node="${NODE_IDS[$i]}"
     port="${PORTS[$i]}"
-    code="$(curl -s -o /tmp/oak-watchdog-health-${port}.json -w "%{http_code}" "$HOST:$port/health" || echo 000)"
+    code="$(oak_vcurl -s -o /tmp/oak-watchdog-health-${port}.json -w "%{http_code}" "$HOST:$port/health" || echo 000)"
     if [ "$code" = "200" ]; then
       prev_up_set "$node" "1"
     else
@@ -155,7 +159,7 @@ watchdog_loop() {
     for i in "${!NODE_IDS[@]}"; do
       node="${NODE_IDS[$i]}"
       port="${PORTS[$i]}"
-      code="$(curl -s -o /tmp/oak-watchdog-health-${port}.json -w "%{http_code}" "$HOST:$port/health" || echo 000)"
+      code="$(oak_vcurl -s -o /tmp/oak-watchdog-health-${port}.json -w "%{http_code}" "$HOST:$port/health" || echo 000)"
       if [ "$code" = "200" ]; then
         prev_up_set "$node" "1"
       else

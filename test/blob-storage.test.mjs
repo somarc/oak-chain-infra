@@ -377,8 +377,10 @@ test('member.sh restarts a member on the recorded blob store and refuses another
   const env = cleanEnv({ CLUSTER_RUNTIME_ROOT: root, HOME: root, STOP_WAIT_SECONDS: '5', VALIDATOR_SCRIPT: stub, OAK_BLOB_AWS_SECRET_ACCESS_KEY: SECRET, OAK_BLOB_AWS_ACCESS_KEY_ID: 'AKID' });
   const member = path.join(lifecycleDir, 'member.sh');
   const writeRecord = (blobLines) => writeFile(path.join(root, 'pids/cluster-launch.env'), [
-    '# test', 'OAK_CLUSTER_SIZE=3', `OAK_VALIDATOR_HTTP_BASE_PORT=${port}`, 'OAK_VALIDATOR_HTTP_PORT_STEP=2', ...blobLines, '',
+    '# test', 'OAK_CLUSTER_SIZE=3', `OAK_VALIDATOR_HTTP_BASE_PORT=${port}`, 'OAK_VALIDATOR_HTTP_PORT_STEP=2', ...blobLines,
+    'OAK_VALIDATOR_AUTH=file', `OAK_VALIDATOR_AUTH_TOKEN_FILE=${path.join(root, 'auth-token')}`, '',
   ].join('\n'));
+  await writeFile(path.join(root, 'auth-token'), 'member-token\n', { mode: 0o600 });
   await writeRecord(['OAK_BLOB_BACKEND=aws', 'OAK_BLOB_AWS_BUCKET=recorded-bucket', 'OAK_BLOB_AWS_REGION=us-east-1', 'OAK_BLOB_AWS_ENDPOINT=']);
   try {
     let result = await runAsync([member, 'start', '0'], env);

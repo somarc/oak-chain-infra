@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TESTS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$TESTS_DIR/../lifecycle"
@@ -292,7 +296,7 @@ wait_cluster_queue_empty() {
     local port
     for port in "${PORTS[@]}"; do
       local body
-      body="$(curl -s "http://127.0.0.1:${port}/v1/proposals/queue/stats" || true)"
+      body="$(oak_vcurl -s "http://127.0.0.1:${port}/v1/proposals/queue/stats" || true)"
       if ! printf '%s' "$body" | jq -e '
         (.pendingCount // 0) == 0 and
         (.batchQueueSize // 0) == 0 and
