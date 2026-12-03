@@ -6,7 +6,7 @@ Planned AWS-backed production topology for Oak Chain mainnet operation.
 
 - Hardened multi-AZ validator deployment
 - Mainnet key management and secret rotation workflow
-- Production IPFS persistence and backup model
+- Production blob storage (S3 / R2 / Azure Blob) persistence and backup model
 - Operational SLOs, alerting, and incident runbooks
 
 ## Current State

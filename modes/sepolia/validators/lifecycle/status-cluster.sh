@@ -12,17 +12,12 @@ PREVENT_SLEEP_SCRIPT="$MOCK_VALIDATORS_DIR/lifecycle/prevent-sleep.sh"
 WATCHDOG_SCRIPT="$MOCK_VALIDATORS_DIR/monitoring/validator-failure-watchdog.sh"
 LOAD_OBSERVER_SCRIPT="$MOCK_VALIDATORS_DIR/monitoring/load-bottleneck-observer.sh"
 CLUSTER_WALLET_FILE="${CLUSTER_WALLET_FILE:-$HOME/oak-chain/cluster-keystore.properties}"
-IPFS_API_HTTP="${IPFS_API_HTTP:-http://127.0.0.1:5001}"
 
 if [ "$CLUSTER_SIZE" = "5" ]; then
   PORTS=(8090 8092 8094 8096 8098)
 else
   PORTS=(8090 8092 8094)
 fi
-
-ipfs_process_running() {
-  pgrep -f "(ipfs|kubo) daemon" >/dev/null 2>&1
-}
 
 for port in "${PORTS[@]}"; do
   url="$HOST:$port/health"
@@ -45,9 +40,9 @@ import sys
 p = pathlib.Path(sys.argv[1])
 try:
     data = json.loads(p.read_text())
-    print(data.get('currentRole', 'unknown'))
+    print(f"{data.get('currentRole', 'unknown')} blob={data.get('blobStoreType') or 'unknown'}")
 except Exception:
-    print('unknown')
+    print('unknown blob=unknown')
 PY
 )
   chain_file="/tmp/oak-blockchain-$port.json"
@@ -74,22 +69,6 @@ PY
   fi
   echo "validator:$port status=UP role=$role $chain_info"
 done
-
-ipfs_api_code="$(curl -s -X POST -o /tmp/oak-ipfs-api.json -w "%{http_code}" --max-time 2 "$IPFS_API_HTTP/api/v0/version" || true)"
-[ -n "$ipfs_api_code" ] || ipfs_api_code="000"
-if ipfs_process_running; then
-  if [ "$ipfs_api_code" = "200" ]; then
-    echo "ipfs:UP api=$IPFS_API_HTTP"
-  else
-    echo "ipfs:DEGRADED process=UP api=$IPFS_API_HTTP http=$ipfs_api_code"
-  fi
-else
-  if [ "$ipfs_api_code" = "200" ]; then
-    echo "ipfs:DEGRADED process=DOWN api=$IPFS_API_HTTP http=200"
-  else
-    echo "ipfs:DOWN api=$IPFS_API_HTTP http=$ipfs_api_code"
-  fi
-fi
 
 ops_code="$(curl -s -o /tmp/oak-ops-proxy.json -w "%{http_code}" "$OPS_PROXY_URL/ops/v1/overview" || true)"
 [ -n "$ops_code" ] || ops_code="000"

@@ -3,8 +3,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 START_CLUSTER_SCRIPT="$SCRIPT_DIR/start-cluster.sh"
+# shellcheck source=lib/blob-storage.sh
+source "$SCRIPT_DIR/lib/blob-storage.sh"
 CONFIG_DIR="$SCRIPT_DIR/../config"
-BASE_CONFIGS=("$CONFIG_DIR/mock.env" "$CONFIG_DIR/ipfs.env")
+BASE_CONFIGS=("$CONFIG_DIR/mock.env")
 CLUSTER_A_CONFIG="${CLUSTER_A_CONFIG:-$CONFIG_DIR/3x3-cluster-a.env}"
 CLUSTER_B_CONFIG="${CLUSTER_B_CONFIG:-$CONFIG_DIR/3x3-cluster-b.env}"
 # start/stop/status-3x2.sh run these scripts with CLUSTER_C_CONFIG set but empty: no cluster C.
@@ -21,9 +23,11 @@ Default behavior:
   - starts clusters A, B, and C as separate 3-node Aeron clusters (A and B only for 3x2)
   - forwards --build only to cluster A so jars are built once per launch
   - disables watchdog/load-observer for the multi-cluster topology unless --with-monitors is set
+  - refuses to start unless every cluster's blob storage is configured and no two clusters share a
+    bucket/container (OAK_BLOB_* from your shell; per-cluster CLUSTER_A/B/C_BLOB_AWS_BUCKET or
+    CLUSTER_A/B/C_BLOB_AZURE_CONTAINER, see lib/blob-storage.sh)
   - sources:
       * modes/mock/validators/config/mock.env
-      * modes/mock/validators/config/ipfs.env
       * cluster-specific 3x3 (or 3x2) env file
 EOF
 }
@@ -92,6 +96,37 @@ validate_no_aeron_overlap() {
   assert_distinct_aeron_ranges "$b_name" "$b_size" "$b_start" "$b_end" "$c_name" "$c_size" "$c_start" "$c_end"
 }
 
+# "identity<TAB>name" of one cluster's blob store; fails (naming missing variables) when unconfigured.
+cluster_blob_store() {
+  (
+    load_cluster_env "$1"
+    oak_blob_default_local "$CLUSTER_RUNTIME_ROOT"
+    oak_blob_require || exit 1
+    printf '%s\t%s\n' "$(oak_blob_identity)" "$(oak_blob_store_name)"
+  )
+}
+
+# Every cluster needs a configured blob store of its own: checked before any cluster starts.
+validate_distinct_blob_stores() {
+  local label config facts id name
+  local -a entries=()
+  for label in a b c; do
+    case "$label" in
+      a) config="$CLUSTER_A_CONFIG" ;;
+      b) config="$CLUSTER_B_CONFIG" ;;
+      c) config="$CLUSTER_C_CONFIG" ;;
+    esac
+    [ -n "$config" ] || continue
+    if ! facts="$(cluster_blob_store "$config")"; then
+      echo "❌ Blob storage of cluster-$label ($config) is not configured; see above."
+      exit 1
+    fi
+    IFS=$'\t' read -r id name <<<"$facts"
+    entries+=("cluster-$label" "$id" "$name")
+  done
+  oak_blob_require_distinct "${entries[@]}" || exit 1
+}
+
 start_named_cluster() {
   local label="$1"
   local cluster_config="$2"
@@ -148,6 +183,7 @@ if [ "$WITH_MONITORS" = "false" ]; then
 fi
 
 validate_no_aeron_overlap
+validate_distinct_blob_stores
 
 if [ "$BUILD_ONCE" = "true" ]; then
   start_named_cluster "cluster-a" "$CLUSTER_A_CONFIG" --build

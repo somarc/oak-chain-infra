@@ -6,7 +6,7 @@ BASE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$BASE_DIR/lifecycle"
 CONFIG_DIR="$BASE_DIR/config"
 
-BASE_CONFIGS=("$CONFIG_DIR/mock.env" "$CONFIG_DIR/ipfs.env")
+BASE_CONFIGS=("$CONFIG_DIR/mock.env")
 
 RUN_LOG="${RUN_LOG:-/tmp/oak-mock-scale-staircase-overnight.log}"
 ARTIFACT_ROOT="${ARTIFACT_ROOT:-/tmp/oak-mock-scale-staircase-artifacts}"
@@ -293,7 +293,6 @@ capture_topology_status() {
       retry_run 3 2 bash -lc "
         set -euo pipefail
         source \"$CONFIG_DIR/mock.env\"
-        source \"$CONFIG_DIR/ipfs.env\"
         source \"$SINGLE_CLUSTER_3_CONFIG\"
         \"$LIFECYCLE_DIR/status-cluster.sh\"
       " > "$out_dir/status.txt" 2>&1 || true
@@ -302,7 +301,6 @@ capture_topology_status() {
       retry_run 3 2 bash -lc "
         set -euo pipefail
         source \"$CONFIG_DIR/mock.env\"
-        source \"$CONFIG_DIR/ipfs.env\"
         source \"$SINGLE_CLUSTER_5_CONFIG\"
         \"$LIFECYCLE_DIR/status-cluster.sh\"
       " > "$out_dir/status.txt" 2>&1 || true
@@ -370,8 +368,8 @@ derive_likely_cause() {
     echo "proposal contract mismatch"
     return 0
   fi
-  if rg -n "Expected CID|binary retention|ipfsCid" "$tail_file" >/dev/null 2>&1; then
-    echo "binary/IPFS retention mismatch"
+  if rg -n "Binary read-back|download-url|blob storage is not configured|same blob store" "$tail_file" >/dev/null 2>&1; then
+    echo "binary upload/read-back or blob store mismatch"
     return 0
   fi
   if rg -n "rate_limit_exceeded|429" "$tail_file" >/dev/null 2>&1; then

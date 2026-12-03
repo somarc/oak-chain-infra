@@ -26,7 +26,7 @@ Run from `oak-chain-infra/modes/mock`:
 
 Must show:
 - validators `UP`
-- `ipfs:UP`
+- `blob-store:` line naming the cluster's bucket/container, and `blob=aws|azure` on every validator line
 - `ops-proxy:UP`
 - `validator-watchdog:UP`
 

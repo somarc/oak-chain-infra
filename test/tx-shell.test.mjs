@@ -115,7 +115,7 @@ test('shell builders send only conformant transactions (cluster lib, suite-lib, 
       cwd: repoRoot,
       env: {
         ...env, BINARY_PERCENT: '50', MAX_WRITES_PER_CLIENT: '4', MIN_WRITES_PER_CLIENT: '4', NUM_CLIENTS: '2',
-        SLEEP_MAX_MS: '2', SLEEP_MIN_MS: '1', TEST_NAME: 'tx-shell', VALIDATOR_BINARY_PERCENT: '100', VALIDATOR_URL: fixture.follower,
+        SLEEP_MAX_MS: '2', SLEEP_MIN_MS: '1', TEST_NAME: 'tx-shell', VALIDATOR_URL: fixture.follower,
       },
     });
 

@@ -29,11 +29,16 @@ and sha256 go into each cluster's launch record, so member.sh restarts the same 
   --wait-seconds N   Readiness wait per cluster (start-cluster.sh default: 45).
   --no-caffeinate    Do not start sleep prevention.
 
-Watchdog and load observer stay off (they write under \$HOME/oak-chain). The IPFS daemon is shared
-and must already be running (AUTO_START_IPFS defaults to false here).
+Watchdog and load observer stay off (they write under \$HOME/oak-chain).
 
 Environment:
   OAK_CONSENSUS_JAR  Required. Absolute path of the jar built from jackrabbit-oak feature/enterprise-federation.
+  OAK_BLOB_BACKEND   file (default: each cluster uses <its root>/blobs), aws or azure, with its credentials
+                     in your shell environment (lib/blob-storage.sh).
+  FED_3X2_A_BLOB_AWS_BUCKET / FED_3X2_B_BLOB_AWS_BUCKET (aws) or
+  FED_3X2_A_BLOB_AZURE_CONTAINER / FED_3X2_B_BLOB_AZURE_CONTAINER (azure)
+                     Required with aws/azure: each cluster's own bucket/container, distinct from each other and from
+                     your shell's OAK_BLOB_AWS_BUCKET / OAK_BLOB_AZURE_CONTAINER.
   FED_3X2_ROOT       Federation root (default: \$HOME/$FED_3X2_DEFAULT_ROOT_SUFFIX). Never at or under \$HOME/oak-chain.
   FED_3X2_B_GC_JAVA_OPTS
                      Optional GC overrides for cluster B only, appended to its EXTRA_JAVA_OPTS (and so to its
@@ -63,6 +68,8 @@ while (($# > 0)); do
 done
 
 fed_3x2_require_jar
+# Both clusters' blob stores before anything else: configured, their own, and not shared.
+fed_3x2_require_blob_stores "$CONFIG_DIR"
 case "$OAK_CONSENSUS_JAR" in
   *oak-segment-consensus*) ;;
   *)

@@ -5,7 +5,9 @@ Validator-only local operations for Oak Chain mock mode.
 ## Scope
 
 - Starts/stops local `oak-segment-consensus` validator nodes.
-- Assumes IPFS daemon is managed locally (`ipfs daemon`).
+- Binaries go to a directory the cluster's validators share (`<runtime root>/blobs`) unless your shell
+  configures a cloud bucket/container (AWS S3, Cloudflare R2 or Azure Blob); see
+  [Blob storage](#blob-storage). No local blob daemon is involved.
 - Excludes Sling starter, EDS startup, and SDK build orchestration.
 
 ## Key Scripts
@@ -13,9 +15,8 @@ Validator-only local operations for Oak Chain mock mode.
 - `lifecycle/start-cluster.sh`
   - Launches validator nodes 0/1/2 in background.
   - Optional `--build` compiles `oak-segment-consensus` and any optional validator-side modules present in the current `jackrabbit-oak` branch before launch.
-  - Waits for IPFS API readiness before launching validators.
-  - Writes `$PID_DIR/cluster-launch.env` (size, ports, Aeron dirs, `EXTRA_JAVA_OPTS`) so single members can later be restarted with identical membership and sharding flags. One `KEY=VALUE` per line, value verbatim after the first `=`, never sourced (`lifecycle/lib/launch-record.sh`).
-  - Auto-starts IPFS daemon by default when API is unavailable (`AUTO_START_IPFS=true`).
+  - Checks the blob storage settings (`lib/blob-storage.sh`) before anything is stopped, wiped or launched, and fails naming the missing variables.
+  - Writes `$PID_DIR/cluster-launch.env` (size, ports, Aeron dirs, `EXTRA_JAVA_OPTS`, the blob store by name: backend, bucket/region/endpoint or container, never credentials) so single members can later be restarted with identical membership and sharding flags. One `KEY=VALUE` per line, value verbatim after the first `=`, never sourced (`lifecycle/lib/launch-record.sh`).
   - Starts validator failure watchdog by default (`ENABLE_WATCHDOG=true`, `--no-watchdog` to disable).
   - Also starts OPS proxy adapter from `oak-chain-edge-worker`:
     - `OPS_MOCK_MODE=proxy OPS_UPSTREAM_BASE=http://127.0.0.1:8090 node src/ops-api-worker.mjs`
@@ -25,13 +26,13 @@ Validator-only local operations for Oak Chain mock mode.
 - `lifecycle/member.sh start|stop|kill|restart|status <member-id>`
   - Per-member lifecycle. Members boot independently inside a static Aeron membership, so stopping one never shrinks the cluster.
   - `start` clears only that member's Aeron media-driver dir; cluster/archive state is kept so the member catches up from its peers.
-  - Reads cluster size, ports, Aeron dirs and `EXTRA_JAVA_OPTS` from `$PID_DIR/cluster-launch.env` (written by `start-cluster.sh`) and refuses to start a member if your environment's membership differs. A restarted member of a sharded cluster keeps its sharding flags; an `EXTRA_JAVA_OPTS` set in your environment wins, with a warning when it differs from the record.
+  - Reads cluster size, ports, Aeron dirs, `EXTRA_JAVA_OPTS` and the blob store from `$PID_DIR/cluster-launch.env` (written by `start-cluster.sh`) and refuses to start a member if your environment's membership differs. A restarted member of a sharded cluster keeps its sharding flags; an `EXTRA_JAVA_OPTS` set in your environment wins, with a warning when it differs from the record.
   - Only signals a pid whose command line names that member's store directory, so a stale or reused pid is never killed.
 - `lifecycle/stop-cluster.sh`
   - Stops validator nodes 0/1/2 and OPS proxy using PID files.
   - Stops validator failure watchdog.
 - `lifecycle/status-cluster.sh`
-  - Checks validator `/health` endpoints, IPFS daemon presence, and OPS proxy `/ops/v1/overview`.
+  - Checks validator `/health` endpoints (including each member's `blobStoreType`), the recorded blob store, and OPS proxy `/ops/v1/overview`.
   - Includes watchdog status.
 - `lifecycle/start-3x2.sh`
   - Starts two separate 3-node clusters for local sharding proof.
@@ -39,6 +40,7 @@ Validator-only local operations for Oak Chain mock mode.
   - `start/stop/status-3x2.sh` run the `-3x3.sh` scripts with the 3x2 config packs and an empty `CLUSTER_C_CONFIG`, which skips cluster C.
   - Disables watchdog/load-observer by default for the dual-cluster topology.
   - Reads shared cluster defaults from `config/3x2-common.env` and per-cluster overrides from `config/3x2-cluster-a.env` / `config/3x2-cluster-b.env`.
+  - Refuses to start unless each cluster has its own bucket/container (`CLUSTER_<A|B|C>_BLOB_*`, see below).
 - `lifecycle/stop-3x2.sh`
   - Stops the local dual-cluster topology cleanly, cluster B first then cluster A.
 - `lifecycle/status-3x2.sh`
@@ -46,7 +48,7 @@ Validator-only local operations for Oak Chain mock mode.
 - `lifecycle/start-fed-3x2.sh` / `stop-fed-3x2.sh` / `status-fed-3x2.sh`
   - Enterprise-federation topology: cluster A (enterprise `0xa1…a1`, HTTP 8290/8292/8294, Aeron 9800, OPS proxy 8797) and cluster B (enterprise `0xb2…b2`, HTTP 8390/8392/8394, Aeron 10200, OPS proxy 8798), federated through one static-file directory (`$FED_3X2_ROOT/directory.json`) instead of `oak.sharding.*` routes. Config: `config/fed-3x2-*.env`.
   - Root-bound: they act only on `$FED_3X2_ROOT/cluster-{a,b}` (default root `$HOME/oak-chain-federation/3x2`) and refuse any root equal to, under, above or symlinked into `$HOME/oak-chain` (`lifecycle/lib/fed-3x2.sh`). `--fresh` resets only those roots and moves the directory file aside.
-  - `start-fed-3x2.sh` requires `OAK_CONSENSUS_JAR` (the jar built from `jackrabbit-oak` `feature/enterprise-federation`), refuses `--build`, refuses ports held by anything outside the federation roots, keeps watchdog and load observer off, and never auto-starts IPFS.
+  - `start-fed-3x2.sh` requires `OAK_CONSENSUS_JAR` (the jar built from `jackrabbit-oak` `feature/enterprise-federation`), refuses `--build`, refuses ports held by anything outside the federation roots, keeps watchdog and load observer off, and requires `FED_3X2_A_BLOB_*` / `FED_3X2_B_BLOB_*`: a bucket/container per cluster, distinct from each other and from your shell's `OAK_BLOB_*` store.
   - `FED_3X2_B_GC_JAVA_OPTS=test` launches cluster B (only) with the GC test profile (`FED_3X2_GC_TEST_JAVA_OPTS` in `lifecycle/lib/fed-3x2.sh`: tail GC every minute, full every two, backoff and size-delta guards off, binary GC every minute with a one-minute grace and a 30 s delete delay); it lands in B's `EXTRA_JAVA_OPTS` and launch record. Explicit `-Doak.gc.*` options are accepted too; anything else is refused. Cluster A keeps the runtime defaults.
   - Proof: `tests/routing/federation-3x2-smoke.sh`, then `federation-3x2-failover.sh` and `federation-3x2-gc.sh` (see `tests/README.md`).
 - `debug/run-validator-node.sh`
@@ -60,7 +62,7 @@ Validator-only local operations for Oak Chain mock mode.
     - `~/oak-chain/postmortem/validator-<node>-<timestamp>/`
   - Captures status/API/process evidence and recent logs to preserve root-cause clues.
 - `monitoring/triage-validator-logs.sh`
-  - Fast forensic summary across validator logs (IPFS failures, standby mismatch loop, Aeron retries, rate-limit pressure, queue stress, fatal/exception events).
+  - Fast forensic summary across validator logs (blob store failures, standby mismatch loop, Aeron retries, rate-limit pressure, queue stress, fatal/exception events).
   - Writes a timestamped report to:
     - `~/oak-chain/logs/validator-triage-<timestamp>.txt`
   - Useful right after load tests or cluster incidents.
@@ -75,7 +77,6 @@ Validator-only local operations for Oak Chain mock mode.
 ## Config
 
 - `config/mock.env`
-- `config/ipfs.env`
 - `config/3x2-common.env`
 - `config/3x2-cluster-a.env`
 - `config/3x2-cluster-b.env`
@@ -98,6 +99,88 @@ Validator-only local operations for Oak Chain mock mode.
   - documents the current single-host blocker: `oak-segment-consensus` still
     hardcodes Aeron topology around port base `9000`
 
+## Blob storage
+
+Validators store binaries in one store per cluster, shared by all its members: a directory on this
+host (the default), one cloud bucket (AWS S3, Cloudflare R2, any S3-compatible store) or one Azure Blob
+container. Every start, member restart and `debug/run-validator-node.sh` checks the settings first and
+fails naming the missing variables (`lifecycle/lib/blob-storage.sh`).
+
+Shared directory (default, validators on one host): with `OAK_BLOB_BACKEND` unset, the launchers set
+`OAK_BLOB_BACKEND=file` and `OAK_BLOB_FILE_PATH=<cluster runtime root>/blobs`, so no account or
+credential is needed. Replicated writes carry blob ids, not bytes: every member resolves an id in the
+same directory, which is why this only works while all members run on one host. Validators on several
+hosts need a cloud store.
+
+```bash
+# optional: another absolute directory, shared by every validator of the cluster
+export OAK_BLOB_BACKEND=file
+export OAK_BLOB_FILE_PATH=/Volumes/scratch/oak-blobs/single-cluster
+```
+
+With a cloud store each member keeps its own local cache under its store directory.
+
+**Secrets come from your shell environment** (or the gitignored workspace `.env.local`). The
+validator inherits the environment and reads each setting from it; nothing is passed as a `-D`
+option, because `-D` values show up in `ps`. The scripts refuse a credential in `EXTRA_JAVA_OPTS`,
+never write one to the launch record, and never print one.
+
+AWS S3:
+
+```bash
+export OAK_BLOB_BACKEND=aws
+export OAK_BLOB_AWS_BUCKET=my-oak-dev-bucket
+export OAK_BLOB_AWS_REGION=us-east-1            # default us-east-1
+# Credentials: the AWS SDK chain (AWS_PROFILE, or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN),
+# or an explicit pair (both or neither):
+# export OAK_BLOB_AWS_ACCESS_KEY_ID=...
+# export OAK_BLOB_AWS_SECRET_ACCESS_KEY=...
+```
+
+Cloudflare R2 (S3-compatible):
+
+```bash
+export OAK_BLOB_BACKEND=aws
+export OAK_BLOB_AWS_BUCKET=my-oak-dev-bucket
+export OAK_BLOB_AWS_REGION=auto
+export OAK_BLOB_AWS_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+export OAK_BLOB_AWS_ACCESS_KEY_ID=...            # R2 API token key id
+export OAK_BLOB_AWS_SECRET_ACCESS_KEY=...        # R2 API token secret
+```
+
+Azure Blob:
+
+```bash
+export OAK_BLOB_BACKEND=azure
+export OAK_BLOB_AZURE_CONNECTION_STRING='DefaultEndpointsProtocol=https;AccountName=...;AccountKey=...;EndpointSuffix=core.windows.net'
+export OAK_BLOB_AZURE_CONTAINER=oak-dev
+```
+
+One store per cluster:
+
+- Members of one cluster share the store; separate clusters never do (one cluster's binary GC does
+  not see the other's references and could delete its blobs). `start-3x2.sh` / `start-3x3.sh` (also for the `5x3` / `5x3x3` packs) and
+  `start-fed-3x2.sh` refuse two clusters that resolve to the same directory or bucket/container.
+- File store: leave `OAK_BLOB_FILE_PATH` unset for side-by-side clusters; each then uses
+  `<its runtime root>/blobs`. The overrides below are for cloud stores only.
+- Sharded packs: `CLUSTER_A_BLOB_AWS_BUCKET`, `CLUSTER_B_BLOB_AWS_BUCKET`, `CLUSTER_C_BLOB_AWS_BUCKET`
+  (or `CLUSTER_<X>_BLOB_AZURE_CONTAINER`) override the shell's bucket/container for that cluster;
+  unset, a cluster uses the shell's.
+- Federation 3x2 with a cloud store: `FED_3X2_A_BLOB_AWS_BUCKET` / `FED_3X2_B_BLOB_AWS_BUCKET` (or
+  `FED_3X2_<A|B>_BLOB_AZURE_CONTAINER`) are required, with no fallback: the shell's store belongs to
+  the long-lived cluster.
+- The backend and credentials are shared by all clusters started from one shell.
+- The launch record names the store (backend, directory, bucket, region, endpoint, or container); `member.sh`
+  restarts a member on it and refuses a different one in your environment, and `start-cluster.sh`
+  refuses to relaunch a root's stores on another store unless `--fresh`.
+- Runs that use one root after another (the staircase phases, `--fresh`) reuse the store: `--fresh`
+  wipes the validator stores, not `<root>/blobs` or the bucket. Give long-lived roots their own bucket if
+  another root's binary GC must not see their blobs.
+
+Binaries are uploaded only as the validator-hosted payload of the write proposal (multipart `file` or
+base64 `binaryData`) and read back through `GET /v1/binary/download-url/{blobId}` (signed URL);
+`tests/integration/test-binary-upload.sh` proves the round trip.
+
 ## OPS Proxy Environment Overrides
 
 - `OPS_EDGE_WORKER_DIR` (default: `<OAK>/oak-chain-edge-worker`)
@@ -105,12 +188,7 @@ Validator-only local operations for Oak Chain mock mode.
 - `OPS_PROXY_MODE` (default: `proxy`)
 - `OPS_PROXY_UPSTREAM` (default: `http://127.0.0.1:8090`)
 - `OPS_PROXY_PORT` (default: `8787`)
-- `IPFS_API_HTTP` (default: `http://127.0.0.1:5001`)
-- `IPFS_GATEWAY_BASE` (default: `http://127.0.0.1:5080/ipfs/`; written into committed content, so every member of a cluster must agree; recorded in the launch record)
-- `IPFS_LOCAL_GATEWAY_BASE` (default: `http://127.0.0.1:5080/ipfs/`; port 5080 keeps the gateway off every validator port, see `TROUBLESHOOTING.md`)
-- `IPFS_READY_TIMEOUT_SECONDS` (default: `30`)
-- `AUTO_START_IPFS` (default: `true`)
-- `IPFS_DAEMON_LOG_FILE` (default: `$HOME/oak-chain/logs/ipfs-daemon.log`)
+- `OAK_BLOB_*` (default: file store under `CLUSTER_RUNTIME_ROOT/blobs`; see [Blob storage](#blob-storage))
 - `ENABLE_WATCHDOG` (default: `true`)
 - `WATCHDOG_INTERVAL_SECONDS` (default: `5`)
 - `CLUSTER_RUNTIME_ROOT` (default: `$HOME/oak-chain`)

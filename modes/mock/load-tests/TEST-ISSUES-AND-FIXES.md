@@ -66,124 +66,12 @@ content_path="${WALLET_ROOT}/test-gc-${TIMESTAMP}/content-${i}"
 
 ---
 
-## Issue 3: Missing IPFS CID in UI 🔬 INVESTIGATION
+## Issue 3: Missing content-address property in UI ✅ OBSOLETE
 
-**Observation**: UI shows `jcr:data` property with Oak blob ID, but no visible `ipfsCid` property.
-
-**Expected Properties**:
-```javascript
-{
-  "jcr:data": "ed06f9cb8fe87801...#22216",      // Oak blob ID
-  "jcr:blobId": "ed06f9cb8fe87801...#22216",   // Raw blob ID  
-  "ipfsCid": "QmXYZ...",                         // IPFS CID
-  "ipfsGateway": "https://ipfs.io/ipfs/QmXYZ...", // Gateway URL
-  "jcr:mimeType": "image/jpeg"
-}
-```
-
-**Where CID is Set** (from `WriteApplicationService.java:336`):
-```java
-if (ipfsCid != null && !ipfsCid.isEmpty()) {
-    contentNode.setProperty("ipfsCid", ipfsCid);
-    contentNode.setProperty("ipfsGateway", "https://ipfs.io/ipfs/" + ipfsCid);
-    log.info("✅ Binary stored with client-provided IPFS CID...");
-}
-```
-
-**Root Cause Analysis**:
-
-The test script sends `binaryData` (base64) directly, but **does NOT upload to IPFS first**.
-
-**Current Flow** (incomplete):
-```
-Client → base64 encode → POST to validator
-                              ↓
-                        writeBlob()
-                              ↓
-                        Store blob ID only
-                        (no IPFS CID)
-```
-
-**Correct Flow** (ADR 016 - Author-Owned IPFS):
-```
-Client → Upload to IPFS → Get CID → POST (binaryData + ipfsCid) → Validator
-                                                                        ↓
-                                                                   Store both:
-                                                                   - blob ID (Oak)
-                                                                   - CID (IPFS reference)
-```
-
-**Why This Matters** (ADR 016):
-- **Author-owned IPFS**: Sling authors upload to their own IPFS nodes
-- **Validators store CID only**: Not responsible for hosting binaries
-- **Binary availability**: IPFS P2P network handles replication
-- **DataStore GC**: Validators can verify CID exists before GC cleanup
-
-**Test Script Issue**:
-
-The script encodes binary and sends to validator, but validator's BlobStore might be:
-1. **MemoryBlobStore** (mock mode) - No IPFS, just stores blob ID
-2. **IPFSDataStore** - Would upload to IPFS and return CID as blob ID
-
-**Check Current BlobStore Type**:
-```bash
-grep "BlobStore.*initialized" ~/oak-chain/logs/validator-0.log
-```
-
-Expected output:
-```
-# Mock mode (MemoryBlobStore)
-BlobStore: MemoryBlobStore initialized
-
-# Production (IPFSDataStore)  
-IPFSDataStore: Connected to IPFS at /ip4/127.0.0.1/tcp/5001
-IPFSDataStore: CID mapping service initialized
-```
-
-**Two-Part Fix Needed**:
-
-### Part 1: Validator-Side (Check BlobStore)
-
-If using IPFSDataStore, the CID *should* be automatically extracted from blob ID:
-
-```java
-// From WriteApplicationService.java:340-348
-String derivedCid = tryDeriveCidFromBlobStore(blobId);
-if (derivedCid != null) {
-    contentNode.setProperty("ipfsCid", derivedCid);
-    contentNode.setProperty("ipfsGateway", "https://ipfs.io/ipfs/" + derivedCid);
-}
-```
-
-**Check**: Is `tryDeriveCidFromBlobStore()` working?
-
-### Part 2: Test Script (Send CID Explicitly)
-
-For complete testing, script should:
-1. Upload to IPFS first (get CID)
-2. Send CID + binaryData to validator
-3. Validator stores both
-
-**Enhanced Test Flow**:
-```bash
-# 1. Upload to IPFS (requires ipfs CLI or kubo API)
-IPFS_CID=$(ipfs add -Q "$BINARY_FILE")
-
-# 2. Send with CID
-curl -X POST "${VALIDATOR_URL}/v1/propose-write" \
-  -d "binaryData=${binary_base64}" \
-  -d "ipfsCid=${IPFS_CID}" \
-  -d "mimeType=${binary_mime}" \
-  ...
-```
-
-**Status**: 🔬 Needs investigation
-
-**Next Steps**:
-1. Check validator logs for BlobStore type
-2. Check if `ipfsCid` property exists but UI not showing it
-3. If using MemoryBlobStore (mock), CID won't exist (expected)
-4. If using IPFSDataStore, check `tryDeriveCidFromBlobStore()` implementation
+Validators no longer use a content-addressed local daemon for binaries. A binary is uploaded only as the
+validator-hosted payload of the write, stored in the cluster's cloud blob store (AWS S3, Cloudflare R2 or
+Azure Blob), and its node carries `jcr:blobId`; it is read back through
+`GET /v1/binary/download-url/{blobId}`. See `../validators/tests/integration/test-binary-upload.sh`.
 
 ---
 
@@ -224,7 +112,7 @@ npx serve -p 3000
 |-------|--------|----------|-----|
 | macOS `head -n -1` | ✅ Fixed | High | Use `sed '$d'` |
 | Path sharding | ✅ Fixed | Critical | Use wallet-sharded paths |
-| IPFS CID missing | 🔬 Investigating | Medium | Check BlobStore type |
+| Content-address property missing | ✅ Obsolete | — | Binaries live in the cloud blob store (`jcr:blobId`) |
 | EDS not working | 🔍 Separate | Low | Restart EDS server |
 
 ---
@@ -241,11 +129,3 @@ cd /Users/mhess/aem/aem-code/OAK/blockchain-aem-infra/scripts/local-development/
 - ✅ 10 deletes (20% ratio)
 - ✅ No `head: illegal line count` errors
 - ✅ No 403 path ownership errors
-
-**IPFS CID Investigation** (post-test):
-```bash
-# Check if CID property exists
-curl -s "http://localhost:8090/api/explore-node?path=/oak-chain/74/2d/35/0x742d35cc6634c0532925a3b844bc9e7595f0beb0/test-gc-*/content-1" | jq '.properties'
-```
-
-Look for `ipfsCid` property in output.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Read-only status of the enterprise-federation 3x2 topology: per-cluster validator/IPFS/OPS status
+# Read-only status of the enterprise-federation 3x2 topology: per-cluster validator/blob-store/OPS status
 # (status-cluster.sh), the launch record's consensus jar, and each member's federation view.
 set -euo pipefail
 

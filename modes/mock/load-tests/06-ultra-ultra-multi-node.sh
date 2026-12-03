@@ -13,7 +13,6 @@ NUM_CLIENTS_TOTAL="${NUM_CLIENTS_TOTAL:-36}"
 MIN_WRITES_PER_CLIENT="${MIN_WRITES_PER_CLIENT:-2000}"
 MAX_WRITES_PER_CLIENT="${MAX_WRITES_PER_CLIENT:-20000}"
 BINARY_PERCENT="${BINARY_PERCENT:-40}"
-VALIDATOR_BINARY_PERCENT="${VALIDATOR_BINARY_PERCENT:-10}"
 SLEEP_MIN_MS="${SLEEP_MIN_MS:-5}"
 SLEEP_MAX_MS="${SLEEP_MAX_MS:-50}"
 REGISTER_CLIENTS="${REGISTER_CLIENTS:-true}"
@@ -43,7 +42,7 @@ echo "- Nodes: $NODES_CSV"
 echo "- Clients total: $NUM_CLIENTS_TOTAL"
 echo "- Duration: ${TEST_DURATION_SECONDS}s"
 echo "- Writes/client: ${MIN_WRITES_PER_CLIENT}-${MAX_WRITES_PER_CLIENT}"
-echo "- Binary rate: ${BINARY_PERCENT}% (validator-hosted ${VALIDATOR_BINARY_PERCENT}%)"
+echo "- Binary rate: ${BINARY_PERCENT}% (validator-hosted uploads)"
 
 for idx in "${!NODE_PORTS[@]}"; do
   port="${NODE_PORTS[$idx]}"
@@ -64,7 +63,6 @@ for idx in "${!NODE_PORTS[@]}"; do
     export MIN_WRITES_PER_CLIENT
     export MAX_WRITES_PER_CLIENT
     export BINARY_PERCENT
-    export VALIDATOR_BINARY_PERCENT
     export SLEEP_MIN_MS
     export SLEEP_MAX_MS
     export REGISTER_CLIENTS

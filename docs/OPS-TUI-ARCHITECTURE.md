@@ -44,7 +44,7 @@ The production board should consume a stable `ops.board.v1` snapshot assembled f
 - queue depth, admission rate, finalization rate, backpressure, and oldest-item age
 - replication position/lag with a declared measurement timestamp
 - Aeron error, timeout, retransmit, and backpressure counters
-- storage, IPFS/blob-store, disk, memory, CPU, file-descriptor, and GC posture
+- storage, cloud blob store (S3 / R2 / Azure Blob), disk, memory, CPU, file-descriptor, and GC posture
 - recent governed domain events
 - active alerts and telemetry-source failures
 - links/correlation IDs into centralized logs and traces

@@ -130,7 +130,7 @@ async function collectLocalErrors(runtimeRoot, limit = 8) {
 
   const activeLogs = names.filter((name) => (
     /^start-validator-\d+\.log$/.test(name)
-    || ['start-ops-proxy.log', 'validator-watchdog.log', 'load-bottleneck-observer.log', 'ipfs-daemon.log'].includes(name)
+    || ['start-ops-proxy.log', 'validator-watchdog.log', 'load-bottleneck-observer.log'].includes(name)
   ));
   const matches = [];
   await Promise.all(activeLogs.map(async (name) => {

@@ -36,7 +36,8 @@ async function launcherFixture() {
   await writeFile(jar, 'federation jar bytes');
   const sha = createHash('sha256').update('federation jar bytes').digest('hex');
   const env = (extra = {}) => ({
-    BLOBSTORE_TYPE: 'none',
+    OAK_BLOB_AWS_BUCKET: 'jar-test-bucket',
+    OAK_BLOB_BACKEND: 'aws',
     CLUSTER_RUNTIME_ROOT: path.join(dir, 'root'),
     HOME: dir,
     MODE_CONFIG_FILE: path.join(dir, 'no-such-sepolia.env'),

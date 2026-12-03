@@ -60,7 +60,7 @@ function snapshotFor(config, states) {
   const running = members.filter((member) => ['up', 'unhealthy'].includes(member.state)).length;
   return {
     at: 0,
-    ipfs: { code: 200 },
+    blob: { types: ['aws'] },
     members,
     ops: { alive: true, code: 200, pid: 4242 },
     quorum: { healthy: running > 0, leader: running > 0 ? 0 : null, need: Math.floor(config.size / 2) + 1, running, size: config.size },
@@ -70,8 +70,8 @@ function snapshotFor(config, states) {
 }
 
 test('small helpers parse launch records, ps etime and durations', () => {
-  assert.deepEqual(parseLaunchRecord('# c\nOAK_CLUSTER_SIZE=5\nIPFS_API_HTTP=http://h:5001/?a=b\n\nbad\n'), {
-    IPFS_API_HTTP: 'http://h:5001/?a=b',
+  assert.deepEqual(parseLaunchRecord('# c\nOAK_CLUSTER_SIZE=5\nOAK_BLOB_AWS_ENDPOINT=https://h.r2.example/?a=b\n\nbad\n'), {
+    OAK_BLOB_AWS_ENDPOINT: 'https://h.r2.example/?a=b',
     OAK_CLUSTER_SIZE: '5',
   });
   assert.equal(parseEtime('03:04'), 184_000);
@@ -336,9 +336,8 @@ test('probe reads pid files and validator health without touching real ports', a
     const fetchImpl = async (url) => {
       seen.push(url);
       if (url === 'http://127.0.0.1:18090/health') {
-        return new Response(JSON.stringify({ clusterHealthy: true, currentRole: 'LEADER', reachableCount: 3, totalMembers: 3 }), { status: 200 });
+        return new Response(JSON.stringify({ blobStoreType: 'azure', clusterHealthy: true, currentRole: 'LEADER', reachableCount: 3, totalMembers: 3 }), { status: 200 });
       }
-      if (url.endsWith('/api/v0/version')) return new Response('{}', { status: 200 });
       throw new Error('connection refused');
     };
     const snapshot = await probeCluster(config, { fetchImpl, psImpl: async () => new Map([[process.pid, 42_000]]) });
@@ -349,7 +348,7 @@ test('probe reads pid files and validator health without touching real ports', a
     assert.equal(one.state, 'stopped');
     assert.equal(two.state, 'crashed');
     assert.deepEqual(snapshot.quorum, { healthy: true, leader: 0, need: 2, running: 1, size: 3 });
-    assert.equal(snapshot.ipfs.code, 200);
+    assert.deepEqual(snapshot.blob.types, ['azure'], 'the blob store type comes from member health');
     assert.equal(snapshot.ops.code, 0);
     assert.equal(snapshot.wallet, '0xabc');
     assert.ok(seen.every((url) => url.startsWith('http://127.0.0.1:')));
@@ -376,8 +375,10 @@ test('oak-chain mock console --once prints a plain status snapshot', async () =>
     const env = {
       ...process.env,
       CLUSTER_RUNTIME_ROOT: root,
-      IPFS_API_HTTP: 'http://127.0.0.1:9',
       NO_COLOR: '1',
+      OAK_BLOB_AWS_BUCKET: 'dev-bucket',
+      OAK_BLOB_AWS_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+      OAK_BLOB_BACKEND: 'aws',
       OAK_VALIDATOR_HTTP_BASE_PORT: '1',
       OPS_PROXY_PORT: '7',
     };
@@ -389,6 +390,7 @@ test('oak-chain mock console --once prints a plain status snapshot', async () =>
     assert.match(result.stdout, /OAK CHAIN mock console/);
     assert.match(result.stdout, /3 members \(default\)/);
     assert.match(result.stdout, /cluster stopped/);
+    assert.match(result.stdout, /blob aws:dev-bucket@acct\.r2\.cloudflarestorage\.com/);
     assert.match(result.stdout, /0\s+○ stopped/);
     assert.equal(result.stdout.includes('\u001b['), false);
   } finally {

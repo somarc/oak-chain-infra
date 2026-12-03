@@ -12,8 +12,6 @@ NUM_CLIENTS="${NUM_CLIENTS:-5}"
 MIN_WRITES_PER_CLIENT="${MIN_WRITES_PER_CLIENT:-50}"
 MAX_WRITES_PER_CLIENT="${MAX_WRITES_PER_CLIENT:-300}"
 BINARY_PERCENT="${BINARY_PERCENT:-5}"
-VALIDATOR_BINARY_PERCENT="${VALIDATOR_BINARY_PERCENT:-30}"
-ALLOW_SYNTHETIC_IPFS_CIDS="${ALLOW_SYNTHETIC_IPFS_CIDS:-false}"
 SLEEP_MIN_MS="${SLEEP_MIN_MS:-50}"
 SLEEP_MAX_MS="${SLEEP_MAX_MS:-250}"
 REGISTER_CLIENTS="${REGISTER_CLIENTS:-true}"
@@ -29,11 +27,6 @@ MAX_NON_2XX_RATE="${MAX_NON_2XX_RATE:-0.02}"
 MAX_429_RATE="${MAX_429_RATE:-0.10}"
 
 source "$SCRIPT_DIR/suite-lib.sh"
-
-EFFECTIVE_VALIDATOR_BINARY_PERCENT="$VALIDATOR_BINARY_PERCENT"
-if [ "$ALLOW_SYNTHETIC_IPFS_CIDS" != "true" ]; then
-    EFFECTIVE_VALIDATOR_BINARY_PERCENT=100
-fi
 
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 TEST_LOG="${LOG_DIR}/${TEST_NAME}-${TIMESTAMP}.log"
@@ -72,11 +65,7 @@ run_client() {
     target_writes=$(random_int "$MIN_WRITES_PER_CLIENT" "$MAX_WRITES_PER_CLIENT")
     local client_type="${REGISTER_CLIENT_TYPE:-}"
     if [ -z "$client_type" ]; then
-        if [ "$BINARY_PERCENT" -gt 0 ] && [ "$EFFECTIVE_VALIDATOR_BINARY_PERCENT" -lt 100 ]; then
-            client_type="enterprise"
-        else
-            client_type="supply-chain"
-        fi
+        client_type="supply-chain"
     fi
 
     if [ "$REGISTER_CLIENTS" = "true" ]; then
@@ -120,8 +109,6 @@ run_client() {
     local fail_5xx=0
     local fail_000=0
     local fail_other=0
-    local synthetic_rejected=0
-    local synthetic_accepted=0
     local sample_429=0
     local sample_other=0
     local capture_file=""
@@ -146,36 +133,19 @@ run_client() {
 
         local curl_args=()
         local http_code
-        local synthetic_cid=0
 
         if [ "$use_binary" -eq 1 ]; then
-            local validator_binary=$((RANDOM % 100))
-            if [ "$validator_binary" -lt "$EFFECTIVE_VALIDATOR_BINARY_PERCENT" ]; then
-                # Validator-hosted upload: multipart with every signed field as a literal
-                # --form-string, plus the binary itself.
-                oak_tx_form_to_multipart_args "$form"
-                curl_args=(
-                    -s -X POST "${VALIDATOR_URL}/v1/propose-write"
-                    "${OAK_TX_MULTIPART_ARGS[@]}"
-                )
-                local binary_file
-                binary_file=$(pick_binary_file)
-                if [ -n "$binary_file" ]; then
-                    curl_args+=( -F "file=@${binary_file}" --form-string "mimeType=$(file -b --mime-type "$binary_file")" )
-                fi
-            else
-                # NEGATIVE PATH (only with ALLOW_SYNTHETIC_IPFS_CIDS=true): a validly signed write
-                # that references a synthetic ipfsCid the validator has never seen. Out of contract:
-                # the runtime rejects it (403 for non-enterprise clients, 422 for an unknown CID), so
-                # a 4xx here is the expected outcome and a 2xx is a finding.
-                synthetic_cid=1
-                local cid
-                cid="bafy$(openssl rand -hex 12)"
-                curl_args=(
-                    -s -X POST "${VALIDATOR_URL}/v1/propose-write"
-                    -H "Content-Type: application/x-www-form-urlencoded"
-                    --data-binary "${form}&ipfsCid=${cid}"
-                )
+            # Validator-hosted upload (the only binary path): multipart with every signed field
+            # as a literal --form-string, plus the binary itself.
+            oak_tx_form_to_multipart_args "$form"
+            curl_args=(
+                -s -X POST "${VALIDATOR_URL}/v1/propose-write"
+                "${OAK_TX_MULTIPART_ARGS[@]}"
+            )
+            local binary_file
+            binary_file=$(pick_binary_file)
+            if [ -n "$binary_file" ]; then
+                curl_args+=( -F "file=@${binary_file}" --form-string "mimeType=$(file -b --mime-type "$binary_file")" )
             fi
         else
             curl_args=(
@@ -187,14 +157,8 @@ run_client() {
 
         http_code=$(curl_http_code "$response_file" "${curl_args[@]}")
 
-        if [ "$synthetic_cid" -eq 1 ] && [[ "$http_code" =~ ^4[0-9][0-9]$ ]] && [ "$http_code" != "429" ]; then
-            synthetic_rejected=$((synthetic_rejected + 1))
-        elif [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
+        if [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; then
             ok_count=$((ok_count + 1))
-            if [ "$synthetic_cid" -eq 1 ]; then
-                synthetic_accepted=$((synthetic_accepted + 1))
-                echo "UNEXPECTED ACCEPT of synthetic ipfsCid write (HTTP ${http_code}): $(cat "$response_file" 2>/dev/null)" >> "$client_log"
-            fi
             if [ "$CAPTURE_WRITE_ACCEPTS" = "true" ]; then
                 local storage_path
                 storage_path=$(jq -r '.storagePath // .data.storagePath // empty' "$response_file" 2>/dev/null || true)
@@ -252,18 +216,15 @@ run_client() {
         echo "HTTP_SUMMARY code=total_fail count=${fail_count}"
     } >> "$client_log"
     rm -f "$response_file"
-    echo "$write_count $ok_count $fail_429 $fail_4xx $fail_5xx $fail_000 $fail_other $synthetic_rejected $synthetic_accepted" > "${COUNTS_DIR}/client-${client_id}.counts"
-    log_line "$TEST_LOG" "Client-${global_client_id} done: writes=${write_count}, ok=${ok_count}, fail=${fail_count}, http429=${fail_429}, http4xx=${fail_4xx}, http5xx=${fail_5xx}, http000=${fail_000}, other=${fail_other}, synthetic_cid_rejected=${synthetic_rejected}, synthetic_cid_accepted=${synthetic_accepted}"
+    echo "$write_count $ok_count $fail_429 $fail_4xx $fail_5xx $fail_000 $fail_other" > "${COUNTS_DIR}/client-${client_id}.counts"
+    log_line "$TEST_LOG" "Client-${global_client_id} done: writes=${write_count}, ok=${ok_count}, fail=${fail_count}, http429=${fail_429}, http4xx=${fail_4xx}, http5xx=${fail_5xx}, http000=${fail_000}, other=${fail_other}"
 }
 
 log_line "$TEST_LOG" "Starting ${TEST_NAME}"
 log_line "$TEST_LOG" "Validator: ${VALIDATOR_URL}"
 log_line "$TEST_LOG" "Clients: ${NUM_CLIENTS}"
 log_line "$TEST_LOG" "Writes/client: ${MIN_WRITES_PER_CLIENT}-${MAX_WRITES_PER_CLIENT}"
-log_line "$TEST_LOG" "Binary rate: ${BINARY_PERCENT}% (validator-hosted ${EFFECTIVE_VALIDATOR_BINARY_PERCENT}%)"
-if [ "$EFFECTIVE_VALIDATOR_BINARY_PERCENT" != "$VALIDATOR_BINARY_PERCENT" ]; then
-    log_line "$TEST_LOG" "Synthetic client ipfsCid traffic disabled; validator now requires known CID mappings. ALLOW_SYNTHETIC_IPFS_CIDS=true adds it back as a negative path that expects rejection."
-fi
+log_line "$TEST_LOG" "Binary rate: ${BINARY_PERCENT}% (validator-hosted uploads)"
 log_line "$TEST_LOG" "Duration: ${TEST_DURATION_SECONDS}s"
 if [ "$CAPTURE_WRITE_ACCEPTS" = "true" ]; then
     log_line "$TEST_LOG" "Capture accepted writes: true (dir: ${CAPTURE_WRITE_ACCEPTS_DIR})"
@@ -292,8 +253,8 @@ for pid in "${CLIENT_PIDS[@]}"; do
     fi
 done
 
-read -r total_writes total_ok total_429 total_4xx total_5xx total_000 total_other total_synthetic_rejected total_synthetic_accepted <<EOF_COUNTS
-$(cat "$COUNTS_DIR"/client-*.counts 2>/dev/null | awk '{for (i = 1; i <= 9; i++) t[i] += $i} END {printf "%d %d %d %d %d %d %d %d %d\n", t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9]}')
+read -r total_writes total_ok total_429 total_4xx total_5xx total_000 total_other <<EOF_COUNTS
+$(cat "$COUNTS_DIR"/client-*.counts 2>/dev/null | awk '{for (i = 1; i <= 7; i++) t[i] += $i} END {printf "%d %d %d %d %d %d %d\n", t[1], t[2], t[3], t[4], t[5], t[6], t[7]}')
 EOF_COUNTS
 total_non_2xx=$((total_4xx + total_5xx + total_000 + total_other))
 rates="$(awk -v w="$total_writes" -v n="$total_non_2xx" -v r="$total_429" 'BEGIN {
@@ -310,13 +271,10 @@ fi
 if awk -v a="$rate_429" -v b="$MAX_429_RATE" 'BEGIN {exit !(a > b)}'; then
     reasons="${reasons}429_rate>${MAX_429_RATE};"
 fi
-# The synthetic-ipfsCid negative path must be rejected; an acceptance means the runtime let an
-# out-of-contract write through.
-[ "$total_synthetic_accepted" -gt 0 ] && reasons="${reasons}synthetic_cid_accepted=${total_synthetic_accepted};"
 verdict=PASS
 [ -n "$reasons" ] && verdict=FAIL
 
-log_line "$TEST_LOG" "LOAD_SUMMARY test=${TEST_NAME} verdict=${verdict} clients=${#CLIENT_PIDS[@]} failed_clients=${failed_clients} writes=${total_writes} ok=${total_ok} http429=${total_429} non2xx=${total_non_2xx} (4xx=${total_4xx} 5xx=${total_5xx} 000=${total_000} other=${total_other}) non2xx_rate=${non_2xx_rate}/${MAX_NON_2XX_RATE} 429_rate=${rate_429}/${MAX_429_RATE} synthetic_cid_rejected=${total_synthetic_rejected} synthetic_cid_accepted=${total_synthetic_accepted}${reasons:+ reasons=${reasons%;}}"
+log_line "$TEST_LOG" "LOAD_SUMMARY test=${TEST_NAME} verdict=${verdict} clients=${#CLIENT_PIDS[@]} failed_clients=${failed_clients} writes=${total_writes} ok=${total_ok} http429=${total_429} non2xx=${total_non_2xx} (4xx=${total_4xx} 5xx=${total_5xx} 000=${total_000} other=${total_other}) non2xx_rate=${non_2xx_rate}/${MAX_NON_2XX_RATE} 429_rate=${rate_429}/${MAX_429_RATE}${reasons:+ reasons=${reasons%;}}"
 if [ "$verdict" = "FAIL" ]; then
     log_line "$TEST_LOG" "❌ ${TEST_NAME} failed"
     exit 1

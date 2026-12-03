@@ -1,6 +1,8 @@
 # Mock Mode
 
-Mock mode is local-only and focused on validator lifecycle + IPFS daemon operations.
+Mock mode is local-only and focused on validator lifecycle operations. The chain is simulated;
+binaries go to a directory the cluster's validators share on this host, or to a cloud bucket (AWS S3,
+Cloudflare R2 or Azure Blob) configured from your shell (see `validators/README.md`, "Blob storage").
 
 ## Included
 
@@ -12,7 +14,7 @@ Mock mode is local-only and focused on validator lifecycle + IPFS daemon operati
   - validator debug helpers
   - monitoring utilities
   - validation/test scripts
-  - mock + ipfs env configuration
+  - mock env configuration (blob storage settings come from your shell)
 - `load-tests/`
   - smoke/light/medium/heavy/soak load profiles
   - queue samplers and metrics monitors

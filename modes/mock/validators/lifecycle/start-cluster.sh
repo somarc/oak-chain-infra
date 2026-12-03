@@ -6,8 +6,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/root-guard.sh"
 # shellcheck source=lib/launch-record.sh
 source "$SCRIPT_DIR/lib/launch-record.sh"
-# shellcheck source=lib/ipfs-gateway.sh
-source "$SCRIPT_DIR/lib/ipfs-gateway.sh"
+# shellcheck source=lib/blob-storage.sh
+source "$SCRIPT_DIR/lib/blob-storage.sh"
 export OAK_BLOCKCHAIN_MODE="${OAK_BLOCKCHAIN_MODE:-mock}"
 export OAK_RATE_LIMIT_ENABLED="${OAK_RATE_LIMIT_ENABLED:-false}"
 export OAK_CLUSTER_ENV="${OAK_CLUSTER_ENV:-test}"
@@ -48,16 +48,6 @@ CLUSTER_SIZE="${OAK_CLUSTER_SIZE:-3}"
 CLUSTER_WALLET_FILE="${CLUSTER_WALLET_FILE:-$CLUSTER_RUNTIME_ROOT/cluster-keystore.properties}"
 AERON_CLUSTER_BASE_PORT="${AERON_CLUSTER_BASE_PORT:-9000}"
 AERON_GLOBAL_TMP_CLEANUP="${AERON_GLOBAL_TMP_CLEANUP:-false}"
-IPFS_API_HTTP="${IPFS_API_HTTP:-http://127.0.0.1:5001}"
-IPFS_READY_TIMEOUT_SECONDS="${IPFS_READY_TIMEOUT_SECONDS:-30}"
-AUTO_START_IPFS="${AUTO_START_IPFS:-true}"
-IPFS_DAEMON_LOG_FILE="${IPFS_DAEMON_LOG_FILE:-$LOG_DIR/ipfs-daemon.log}"
-IPFS_PID_FILE="${IPFS_PID_FILE:-$PID_DIR/ipfs-daemon.pid}"
-# Validators read these (run-validator-node.sh); the default lies outside every validator port
-# range (lib/ipfs-gateway.sh). IPFS_GATEWAY_BASE is written into committed content, so every
-# member of a cluster must run with the same value.
-export IPFS_GATEWAY_BASE="${IPFS_GATEWAY_BASE:-$OAK_IPFS_GATEWAY_DEFAULT_BASE}"
-export IPFS_LOCAL_GATEWAY_BASE="${IPFS_LOCAL_GATEWAY_BASE:-$OAK_IPFS_GATEWAY_DEFAULT_BASE}"
 NODES=()
 HTTP_PORTS=()
 
@@ -101,13 +91,11 @@ Options:
 
 Environment:
   RESET_CLUSTER_TEST_LOGS      true|false reset active runtime logs during --fresh preflight (default: $RESET_CLUSTER_TEST_LOGS)
-  IPFS_API_HTTP              IPFS API base URL (default: $IPFS_API_HTTP)
-  IPFS_READY_TIMEOUT_SECONDS Max seconds to wait for IPFS API readiness (default: $IPFS_READY_TIMEOUT_SECONDS)
-  AUTO_START_IPFS            Auto-start IPFS daemon if API is unavailable (default: $AUTO_START_IPFS)
-  IPFS_DAEMON_LOG_FILE       Log file for auto-started IPFS daemon (default: $IPFS_DAEMON_LOG_FILE)
-  IPFS_PID_FILE              PID file for auto-started IPFS daemon (default: $IPFS_PID_FILE)
-  IPFS_GATEWAY_BASE          Gateway base written into content (default: $IPFS_GATEWAY_BASE)
-  IPFS_LOCAL_GATEWAY_BASE    Local gateway base; a new ~/.ipfs repo is initialized with its port (default: $IPFS_LOCAL_GATEWAY_BASE)
+  OAK_BLOB_BACKEND           file (default), aws (AWS S3, Cloudflare R2, S3-compatible) or azure. Every member shares
+                             one store; secrets come from your shell environment only (lib/blob-storage.sh)
+  OAK_BLOB_FILE_PATH         file store directory (default: $CLUSTER_RUNTIME_ROOT/blobs; members on this host only)
+  OAK_BLOB_AWS_BUCKET / OAK_BLOB_AWS_REGION / OAK_BLOB_AWS_ENDPOINT / OAK_BLOB_AWS_ACCESS_KEY_ID / OAK_BLOB_AWS_SECRET_ACCESS_KEY
+  OAK_BLOB_AZURE_CONNECTION_STRING / OAK_BLOB_AZURE_CONTAINER
   CLUSTER_RUNTIME_ROOT       Root directory for stores/logs/pids (default: $CLUSTER_RUNTIME_ROOT)
   OAK_CLUSTER_NAME           Logical cluster label used by status output and 3x2 packs (default: $CLUSTER_NAME)
   OAK_VALIDATOR_HTTP_BASE_PORT Base HTTP port for validator-0 (default: $VALIDATOR_HTTP_BASE_PORT)
@@ -168,6 +156,45 @@ done
 
 if [ "$CLUSTER_SIZE" != "3" ] && [ "$CLUSTER_SIZE" != "5" ]; then
   echo "Invalid OAK_CLUSTER_SIZE=$CLUSTER_SIZE (expected 3 or 5)"
+  exit 1
+fi
+
+# Blob storage: checked before anything is stopped, wiped or launched. Without OAK_BLOB_BACKEND the
+# validators share $CLUSTER_RUNTIME_ROOT/blobs. The validators inherit the OAK_BLOB_* / AWS_*
+# environment; secrets are never passed as -D options.
+oak_blob_default_local "$CLUSTER_RUNTIME_ROOT"
+if ! oak_blob_require || ! oak_blob_refuse_secret_java_opts "${EXTRA_JAVA_OPTS:-}"; then
+  exit 1
+fi
+echo "• Blob storage: $(oak_blob_describe)"
+
+# The validator stores of this root reference blobs in the store the cluster was launched with
+# (its launch record). Refuse to relaunch them against another bucket/container: their binaries
+# would be missing. --fresh wipes the stores (not the bucket), so it may switch stores.
+require_blob_store_matches_record() {
+  local record="$PID_DIR/cluster-launch.env" pair key recorded current
+  [ "$FRESH" = "true" ] && return 0
+  [ -f "$record" ] || return 0
+  if ! oak_launch_record_get "$record" OAK_BLOB_BACKEND >/dev/null; then
+    echo "⚠️  $record predates cloud blob storage: binaries committed earlier under $CLUSTER_RUNTIME_ROOT"
+    echo "   are not in $(oak_blob_store_name); new binaries go there. Use --fresh for a clean start."
+    return 0
+  fi
+  while IFS= read -r pair; do
+    key="${pair%%=*}"
+    current="${pair#*=}"
+    recorded="$(oak_launch_record_get "$record" "$key" || true)"
+    [ "$recorded" = "$current" ] && continue
+    echo "❌ This cluster was launched with $key=${recorded:-<unset>}; this start would use $key=${current:-<unset>}."
+    echo "   Its stores reference blobs in the recorded store. Export the recorded value, or start with"
+    echo "   --fresh (wipes the validator stores, not the bucket)."
+    return 1
+  done <<EOF
+$(oak_blob_record_pairs)
+EOF
+  return 0
+}
+if ! require_blob_store_matches_record; then
   exit 1
 fi
 
@@ -301,36 +328,6 @@ ensure_cluster_wallet() {
 is_pid_alive() {
   local pid="$1"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
-}
-
-is_ipfs_daemon_pid() {
-  local pid="$1"
-  local cmd
-  [ -n "$pid" ] || return 1
-  cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-  [[ "$cmd" == *"ipfs daemon"* || "$cmd" == *"kubo daemon"* ]]
-}
-
-find_ipfs_daemon_pid() {
-  pgrep -f "(ipfs|kubo) daemon" 2>/dev/null | head -n 1 || true
-}
-
-ipfs_process_running() {
-  [ -n "$(find_ipfs_daemon_pid)" ]
-}
-
-ipfs_pid_from_file() {
-  if [ -f "$IPFS_PID_FILE" ]; then
-    tr -d '[:space:]' < "$IPFS_PID_FILE" 2>/dev/null || true
-  fi
-}
-
-cleanup_stale_ipfs_pid_file() {
-  local pid
-  pid="$(ipfs_pid_from_file)"
-  if [ -n "$pid" ] && ! is_ipfs_daemon_pid "$pid"; then
-    rm -f "$IPFS_PID_FILE" 2>/dev/null || true
-  fi
 }
 
 cleanup_stale_pid_file() {
@@ -684,201 +681,10 @@ warn_if_consensus_jar_stale() {
   fi
 }
 
-ipfs_api_is_ready() {
-  local base="$1"
-  # Kubo accepts POST for /api/v0/* endpoints.
-  curl -sS -X POST --max-time 2 "$base/api/v0/version" >/dev/null 2>&1 || \
-    curl -sS -X POST --max-time 2 "$base/api/v0/id" >/dev/null 2>&1
-}
-
-try_ipfs_api_candidates() {
-  local base="$IPFS_API_HTTP"
-  local alt=""
-  if [ "$IPFS_API_HTTP" = "http://127.0.0.1:5001" ]; then
-    alt="http://localhost:5001"
-  elif [ "$IPFS_API_HTTP" = "http://localhost:5001" ]; then
-    alt="http://127.0.0.1:5001"
-  fi
-
-  if ipfs_api_is_ready "$base"; then
-    IPFS_API_HTTP="$base"
-    return 0
-  fi
-  if [ -n "$alt" ] && ipfs_api_is_ready "$alt"; then
-    IPFS_API_HTTP="$alt"
-    return 0
-  fi
-  return 1
-}
-
-start_ipfs_daemon_if_needed() {
-  if [ "$AUTO_START_IPFS" != "true" ]; then
-    return 0
-  fi
-  if ! command -v ipfs >/dev/null 2>&1; then
-    return 0
-  fi
-
-  cleanup_stale_ipfs_pid_file
-  local tracked_pid
-  tracked_pid="$(ipfs_pid_from_file)"
-  if is_ipfs_daemon_pid "$tracked_pid"; then
-    echo "• IPFS daemon already tracked (PID: $tracked_pid)"
-    return 0
-  elif [ -n "$tracked_pid" ]; then
-    echo "⚠️  Ignoring stale IPFS pid file entry ($tracked_pid is not ipfs daemon)"
-    rm -f "$IPFS_PID_FILE" 2>/dev/null || true
-  fi
-
-  if ipfs_process_running; then
-    echo "• IPFS daemon process detected (PID: $(find_ipfs_daemon_pid)); skipping auto-start and waiting for API readiness"
-    return 0
-  fi
-
-  echo "• Attempting to auto-start IPFS daemon..."
-  if [ ! -d "$HOME/.ipfs" ]; then
-    echo "  - Initializing IPFS repo at $HOME/.ipfs"
-    if ! ipfs init >/dev/null 2>&1; then
-      echo "⚠️  Failed to initialize IPFS repo automatically"
-      return 1
-    fi
-    # Kubo's default gateway (8080) is often taken; serve it where the validators look for it.
-    local gateway_addr
-    gateway_addr="$(oak_ipfs_gateway_multiaddr "$IPFS_LOCAL_GATEWAY_BASE")"
-    if [ -n "$gateway_addr" ]; then
-      echo "  - Setting IPFS gateway address to $gateway_addr"
-      ipfs config Addresses.Gateway "$gateway_addr" >/dev/null 2>&1 \
-        || echo "⚠️  Could not set Addresses.Gateway; run: $(oak_ipfs_gateway_fix_hint "$IPFS_LOCAL_GATEWAY_BASE")"
-    fi
-  fi
-
-  : > "$IPFS_DAEMON_LOG_FILE"
-  if ! launch_detached_process "$IPFS_PID_FILE" "$IPFS_DAEMON_LOG_FILE" ipfs daemon; then
-    echo "❌ Failed to launch IPFS daemon"
-    rm -f "$IPFS_PID_FILE" 2>/dev/null || true
-    return 1
-  fi
-  local ipfs_pid
-  ipfs_pid="$(ipfs_pid_from_file)"
-  if [ -z "$ipfs_pid" ]; then
-    ipfs_pid="$(find_ipfs_daemon_pid)"
-    if is_ipfs_daemon_pid "$ipfs_pid"; then
-      echo "$ipfs_pid" > "$IPFS_PID_FILE"
-    fi
-  fi
-  if [ -n "$ipfs_pid" ]; then
-    echo "  - IPFS daemon started (PID: $ipfs_pid)"
-  else
-    echo "  - IPFS daemon start issued; waiting for API readiness"
-  fi
-  echo "  - Logs: $IPFS_DAEMON_LOG_FILE"
-  sleep 1
-  if ! is_pid_alive "$ipfs_pid"; then
-    ipfs_pid="$(find_ipfs_daemon_pid)"
-    if is_ipfs_daemon_pid "$ipfs_pid"; then
-      echo "$ipfs_pid" > "$IPFS_PID_FILE"
-      return 0
-    fi
-    echo "❌ IPFS daemon exited immediately after startup"
-    if [ -f "$IPFS_DAEMON_LOG_FILE" ]; then
-      echo "   Last daemon log lines:"
-      tail -n 40 "$IPFS_DAEMON_LOG_FILE" || true
-    fi
-    rm -f "$IPFS_PID_FILE" 2>/dev/null || true
-    return 1
-  fi
-  return 0
-}
-
-wait_for_ipfs_api() {
-  local deadline=$(( $(date +%s) + IPFS_READY_TIMEOUT_SECONDS ))
-
-  echo "• Waiting for IPFS API readiness (base: $IPFS_API_HTTP)"
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    if try_ipfs_api_candidates; then
-      echo "✅ IPFS API ready ($IPFS_API_HTTP)"
-      return 0
-    fi
-    sleep 1
-  done
-
-  echo "❌ IPFS API not ready after ${IPFS_READY_TIMEOUT_SECONDS}s (base: $IPFS_API_HTTP)"
-  echo "   Start IPFS daemon and retry:"
-  echo "   ipfs daemon"
-  if [ -f "$IPFS_PID_FILE" ]; then
-    pid="$(cat "$IPFS_PID_FILE" 2>/dev/null || true)"
-    if [ -n "$pid" ] && ! is_pid_alive "$pid"; then
-      echo "   Note: tracked IPFS PID is not alive ($pid)"
-    fi
-  fi
-  if [ -f "$IPFS_DAEMON_LOG_FILE" ]; then
-    echo "   Auto-start log: $IPFS_DAEMON_LOG_FILE"
-    echo "   Last daemon log lines:"
-    tail -n 40 "$IPFS_DAEMON_LOG_FILE" || true
-  fi
-  return 1
-}
-
-ensure_ipfs_ready() {
-  if try_ipfs_api_candidates; then
-    return 0
-  fi
-  start_ipfs_daemon_if_needed || true
-  wait_for_ipfs_api
-}
-
-if command -v ipfs >/dev/null 2>&1; then
-  if ipfs_process_running; then
-    echo "✅ IPFS daemon detected"
-  else
-    echo "⚠️  IPFS daemon process not detected (will rely on API readiness check)"
-  fi
-else
-  echo "⚠️  ipfs CLI not found; checking API endpoint directly"
-fi
-
-if ! ensure_ipfs_ready; then
-  exit 1
-fi
-
-# An existing ~/.ipfs repo keeps its own Addresses.Gateway. Fail when it sits on one of this
-# cluster's ports (validator-4's standby is 8099 in a 5-member cluster on base 8090); otherwise
-# only warn that the validators' local gateway links point elsewhere.
-check_ipfs_gateway_port() {
-  local expected daemon_ports port cluster_ports
-  expected="$(oak_guard_url_port "$IPFS_LOCAL_GATEWAY_BASE")"
-  daemon_ports="$(oak_ipfs_daemon_gateway_ports "$IPFS_API_HTTP")"
-  [ -n "$daemon_ports" ] || return 0
-  cluster_ports=" $(oak_guard_cluster_ports "$CLUSTER_SIZE" "$VALIDATOR_HTTP_BASE_PORT" "$VALIDATOR_HTTP_PORT_STEP" "$AERON_CLUSTER_BASE_PORT" | tr '\n' ' ') $OPS_PROXY_PORT "
-  for port in $daemon_ports; do
-    case "$cluster_ports" in
-      *" $port "*)
-        echo "❌ The IPFS daemon's gateway listens on port $port, which this ${CLUSTER_SIZE}-member cluster needs."
-        echo "   Move the gateway (with the daemon stopped): $(oak_ipfs_gateway_fix_hint "$IPFS_LOCAL_GATEWAY_BASE")"
-        echo "   then restart the daemon. See TROUBLESHOOTING.md (IPFS gateway on a validator port)."
-        return 1
-        ;;
-    esac
-  done
-  case " $(echo "$daemon_ports" | tr '\n' ' ') " in
-    *" $expected "*) return 0 ;;
-  esac
-  echo "⚠️  The IPFS daemon's gateway listens on port(s) $(echo "$daemon_ports" | tr '\n' ' ')but IPFS_LOCAL_GATEWAY_BASE is $IPFS_LOCAL_GATEWAY_BASE."
-  echo "   Validators will hand out local gateway links that do not resolve. To align the daemon (stopped):"
-  echo "   $(oak_ipfs_gateway_fix_hint "$IPFS_LOCAL_GATEWAY_BASE")"
-}
-if ! check_ipfs_gateway_port; then
-  exit 1
-fi
-
 warn_if_consensus_jar_stale
 
 if [ "$BUILD_ON_START" = "true" ]; then
   build_consensus_jars
-  # Build can take long enough for externally managed daemons to disappear; re-validate before startup.
-  if ! ensure_ipfs_ready; then
-    exit 1
-  fi
 fi
 
 ensure_cluster_wallet
@@ -896,30 +702,6 @@ cleanup_stale_pid_file "$OPS_PROXY_PID_FILE"
 
 if [ "$FRESH" = "true" ]; then
   preflight_cleanup
-fi
-
-# Members still running from an earlier launch keep the IPFS_GATEWAY_BASE they were launched
-# with, and it is written into committed content. Refuse to launch the rest with another value
-# (records from before the gateway was recorded imply the old 8099 default).
-require_gateway_matches_running_members() {
-  local record="$PID_DIR/cluster-launch.env" recorded node running=""
-  [ -f "$record" ] || return 0
-  for node in "${NODES[@]}"; do
-    if is_pid_alive "$(cat "$PID_DIR/validator-${node}.pid" 2>/dev/null || true)"; then
-      running="$running validator-$node"
-    fi
-  done
-  [ -n "$running" ] || return 0
-  recorded="$(oak_launch_record_get "$record" IPFS_GATEWAY_BASE || echo "$OAK_LEGACY_IPFS_GATEWAY_BASE")"
-  [ "$recorded" = "$IPFS_GATEWAY_BASE" ] && return 0
-  echo "❌ Running members ($running ) were launched with IPFS_GATEWAY_BASE=$recorded;"
-  echo "   this start would launch the others with IPFS_GATEWAY_BASE=$IPFS_GATEWAY_BASE."
-  echo "   The gateway base is written into committed content, so members must agree. Either"
-  echo "   export IPFS_GATEWAY_BASE=$recorded IPFS_LOCAL_GATEWAY_BASE=$recorded, or stop the cluster first."
-  return 1
-}
-if ! require_gateway_matches_running_members; then
-  exit 1
 fi
 
 # Members still running from an earlier launch run the recorded jar; refuse to launch the rest
@@ -951,7 +733,15 @@ fi
 # restarted on its own rejoins with exactly the membership its peers were launched with.
 # EXTRA_JAVA_OPTS carries the sharding flags of multi-cluster topologies; without it a
 # restarted member would come back unsharded. Format: lib/launch-record.sh.
+# The blob store goes in by name only (lib/blob-storage.sh): never a key or connection string.
 write_launch_record() {
+  local -a blob_pairs=()
+  local pair
+  while IFS= read -r pair; do
+    blob_pairs+=("$pair")
+  done <<EOF
+$(oak_blob_record_pairs)
+EOF
   oak_launch_record_write "$PID_DIR/cluster-launch.env" \
     "OAK_CLUSTER_NAME=$CLUSTER_NAME" \
     "OAK_CLUSTER_SIZE=$CLUSTER_SIZE" \
@@ -962,9 +752,7 @@ write_launch_record() {
     "AERON_RAMDISK_ROOT=${AERON_RAMDISK_ROOT:-}" \
     "OAK_BLOCKCHAIN_MODE=$OAK_BLOCKCHAIN_MODE" \
     "OPS_PROXY_PORT=$OPS_PROXY_PORT" \
-    "IPFS_API_HTTP=$IPFS_API_HTTP" \
-    "IPFS_GATEWAY_BASE=$IPFS_GATEWAY_BASE" \
-    "IPFS_LOCAL_GATEWAY_BASE=$IPFS_LOCAL_GATEWAY_BASE" \
+    "${blob_pairs[@]}" \
     "EXTRA_JAVA_OPTS=${EXTRA_JAVA_OPTS:-}" \
     "OAK_CONSENSUS_JAR=${OAK_CONSENSUS_JAR:-}" \
     "OAK_CONSENSUS_JAR_SHA256=${OAK_CONSENSUS_JAR_SHA256:-}" \
@@ -979,11 +767,6 @@ for node in "${NODES[@]}"; do
   if [ -f "$pid_file" ] && is_pid_alive "$(cat "$pid_file" 2>/dev/null || true)"; then
     echo "• Validator-$node already running (PID $(cat "$pid_file"))"
     continue
-  fi
-
-  if ! ensure_ipfs_ready; then
-    echo "❌ IPFS is not ready; aborting validator startup before node-$node launch."
-    exit 1
   fi
 
   rm -f "$pid_file"
