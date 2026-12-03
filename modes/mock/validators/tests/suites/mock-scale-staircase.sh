@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TESTS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$TESTS_DIR/../lifecycle"
@@ -337,7 +341,7 @@ resolve_leader_port_for_config() {
     fi
     for ((idx=0; idx<node_count; idx++)); do
       port=$((OAK_VALIDATOR_HTTP_BASE_PORT + (idx * OAK_VALIDATOR_HTTP_PORT_STEP)))
-      role="$(curl -s "http://127.0.0.1:${port}/v1/consensus/status" | jq -r ".currentRole // empty" 2>/dev/null || true)"
+      role="$(oak_vcurl -s "http://127.0.0.1:${port}/v1/consensus/status" | jq -r ".currentRole // empty" 2>/dev/null || true)"
       if [ "$role" = "LEADER" ]; then
         printf "%s\n" "$port"
         exit 0

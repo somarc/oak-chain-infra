@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 LOG_DIR="${LOG_DIR:-$HOME/oak-chain/logs}"
 OUT_DIR="${OUT_DIR:-$LOG_DIR}"
 SINCE_LINES="${SINCE_LINES:-2500}"
@@ -195,8 +199,8 @@ emit_section() {
   emit_section "Suggested Next Checks"
   echo "1) lifecycle/status-cluster.sh"
   echo "2) monitoring/validator-failure-watchdog.sh --status"
-  echo "3) curl -s http://127.0.0.1:8787/ops/v1/overview | jq"
-  echo "4) curl -s http://127.0.0.1:8090/v1/aeron/cluster-state | jq"
+  echo "3) oak_vcurl -s http://127.0.0.1:8787/ops/v1/overview | jq"
+  echo "4) oak_vcurl -s http://127.0.0.1:8090/v1/aeron/cluster-state | jq"
 } > "$OUT_FILE"
 
 if [ "$PRINT_ONLY" = "true" ]; then

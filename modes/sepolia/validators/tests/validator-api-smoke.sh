@@ -1,19 +1,20 @@
 #!/bin/bash
 set -e
 
+# shellcheck source=../../../mock/validators/lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../mock/validators/lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 NODES=(8090 8092 8094)
 HOST="${HOST:-http://localhost}"
-AUTH_TOKEN="${OAK_VALIDATOR_AUTH_TOKEN:-}"
 LOG_DIR="${LOG_DIR:-$HOME/oak-chain/logs}"
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 LOG_FILE="${LOG_DIR}/validator-api-smoke-${TIMESTAMP}.log"
 
 mkdir -p "$LOG_DIR"
 
+# oak_vcurl sends the validator token (lib/validator-auth.sh); no extra headers.
 header_args=()
-if [ -n "$AUTH_TOKEN" ]; then
-  header_args+=( -H "Authorization: Bearer ${AUTH_TOKEN}" )
-fi
 
 log() {
   echo -e "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG_FILE"
@@ -25,9 +26,9 @@ fetch() {
   body_file=$(mktemp)
   local code
   if [ "${#header_args[@]}" -gt 0 ]; then
-    code=$(curl -s --max-time 3 -w "%{http_code}" -o "$body_file" "${header_args[@]}" "$url" || echo "000")
+    code=$(oak_vcurl -s --max-time 3 -w "%{http_code}" -o "$body_file" "${header_args[@]}" "$url" || echo "000")
   else
-    code=$(curl -s --max-time 3 -w "%{http_code}" -o "$body_file" "$url" || echo "000")
+    code=$(oak_vcurl -s --max-time 3 -w "%{http_code}" -o "$body_file" "$url" || echo "000")
   fi
   local body
   body=$(cat "$body_file")

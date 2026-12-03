@@ -5,6 +5,10 @@
 # to the caller's $RUN_LOG, so set RUN_LOG before sourcing; settle_http_idle reads the
 # caller's HTTP_IDLE_SETTLE_SECONDS at call time.
 
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 log() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$RUN_LOG"
 }
@@ -76,7 +80,7 @@ explore_path() {
   local code
   encoded="$(encode_path "$path")"
   body_file="$(mktemp)"
-  code="$(curl -s -o "$body_file" -w "%{http_code}" "http://127.0.0.1:${port}/api/explore?path=${encoded}" || echo "000")"
+  code="$(oak_vcurl -s -o "$body_file" -w "%{http_code}" "http://127.0.0.1:${port}/api/explore?path=${encoded}" || echo "000")"
   printf '%s\n%s\n' "$code" "$(cat "$body_file")"
   rm -f "$body_file"
 }

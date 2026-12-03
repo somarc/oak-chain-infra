@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../validators/lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../validators/lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOCK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$MOCK_DIR/validators/lifecycle"
@@ -33,7 +37,7 @@ CAPTURE_DIR="${LOG_DIR}/e2e-accepted-${RUN_TS}"
 
 api_get() {
   local path="$1"
-  curl -s "${VALIDATOR_URL}${path}"
+  oak_vcurl -s "${VALIDATOR_URL}${path}"
 }
 
 queue_snapshot_line() {

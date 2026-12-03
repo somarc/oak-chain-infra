@@ -9,6 +9,10 @@
 # Every function prints its findings and returns 1 on failure; the caller decides to exit.
 # The caller's color variables (RED, GREEN, YELLOW, CYAN, NC) are used when set.
 
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 binary_ok() { echo -e "${GREEN:-}✅ $*${NC:-}"; }
 binary_info() { echo -e "${CYAN:-}   $*${NC:-}"; }
 binary_warn() { echo -e "${YELLOW:-}⚠️  $*${NC:-}"; }
@@ -56,7 +60,7 @@ binary_check_oak_node() {
         binary_err "Missing storagePath in proposal response"
         return 1
     fi
-    node="$(curl -s --max-time 60 "$url/api/explore?path=$(binary_uri_encode "$storage_path")")"
+    node="$(oak_vcurl -s --max-time 60 "$url/api/explore?path=$(binary_uri_encode "$storage_path")")"
     if ! printf '%s' "$node" | jq -e '.properties."jcr:data"' >/dev/null 2>&1; then
         binary_err "Node not found in Oak: $storage_path"
         binary_info "Response: $node"
@@ -91,7 +95,7 @@ binary_read_back() {
     signed=""
     # jcr:blobId is "<sha-256>#<length>"; try it as recorded, then without the length.
     for id in "$blob_id" "${blob_id%%#*}"; do
-        body="$(curl -s --max-time 60 -w '\n%{http_code}' "$url/v1/binary/download-url/$(binary_uri_encode "$id")?ttl=300")"
+        body="$(oak_vcurl -s --max-time 60 -w '\n%{http_code}' "$url/v1/binary/download-url/$(binary_uri_encode "$id")?ttl=300")"
         code="$(printf '%s' "$body" | tail -n 1)"
         body="$(printf '%s' "$body" | sed '$d')"
         if [ "$code" = "200" ]; then
@@ -119,7 +123,7 @@ binary_read_back() {
         rm -f "$out"
         return 1
     fi
-    code="$(curl -s --max-time 120 -o "$out" -w '%{http_code}' "$target" || echo 000)"
+    code="$(oak_vcurl -s --max-time 120 -o "$out" -w '%{http_code}' "$target" || echo 000)"
     if [ "$code" != "200" ]; then
         binary_err "Binary read-back: download answered HTTP $code"
         rm -f "$out"

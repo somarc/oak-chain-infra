@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../validators/lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../validators/lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOCK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LIFECYCLE_DIR="$MOCK_DIR/validators/lifecycle"
@@ -81,7 +85,7 @@ wait_for_node_down() {
   local start_s now_s
   start_s="$(date +%s)"
   while true; do
-    if ! curl -fsS -m 2 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+    if ! oak_vcurl -fsS -m 2 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
       return 0
     fi
     now_s="$(date +%s)"
@@ -98,7 +102,7 @@ wait_for_node_up() {
   local start_s now_s
   start_s="$(date +%s)"
   while true; do
-    if curl -fsS -m 2 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+    if oak_vcurl -fsS -m 2 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
       return 0
     fi
     now_s="$(date +%s)"
@@ -124,8 +128,8 @@ echo "• Load started pid=$LOAD_PID"
     # Leader from each node's /health currentRole (the OPS overview's leader is unreliable).
     read -r leader_node leader_port <<<"$(leader_node_and_port || true)"
 
-    leader_q="$(curl -s "http://127.0.0.1:${leader_port}/v1/proposals/queue/stats" || true)"
-    target_q="$(curl -s "http://127.0.0.1:${node_port}/v1/proposals/queue/stats" || true)"
+    leader_q="$(oak_vcurl -s "http://127.0.0.1:${leader_port}/v1/proposals/queue/stats" || true)"
+    target_q="$(oak_vcurl -s "http://127.0.0.1:${node_port}/v1/proposals/queue/stats" || true)"
 
     lv="$(echo "$leader_q" | jq -r '.totalVerifiedCount // 0' 2>/dev/null || echo 0)"
     lf="$(echo "$leader_q" | jq -r '.totalFinalizedCount // 0' 2>/dev/null || echo 0)"

@@ -9,6 +9,8 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lifecycle/lib/blob-storage.sh
 source "$SCRIPT_DIR/../lifecycle/lib/blob-storage.sh"
+# shellcheck source=../lifecycle/lib/validator-auth.sh
+source "$SCRIPT_DIR/../lifecycle/lib/validator-auth.sh"
 
 detect_workspace_root() {
     if [ -n "${OAK_ROOT:-}" ] && [ -d "${OAK_ROOT}/jackrabbit-oak" ]; then
@@ -299,6 +301,11 @@ echo "Queue Tuning JVM fallback: $QUEUE_TUNING_SYSTEM_PROP_FALLBACK"
 echo "Peer Probe Mode: $HEALTH_PEER_PROBE_MODE"
 oak_blob_default_local "$CLUSTER_RUNTIME_ROOT"
 echo "Blob Storage: $(oak_blob_describe)"
+# The validator reads OAK_VALIDATOR_AUTH_TOKEN from the environment; launchers have exported it already.
+if ! oak_auth_ensure || ! oak_auth_refuse_token_java_opts "$EXTRA_JAVA_OPTS"; then
+    exit 1
+fi
+echo "Validator Auth: token from $(oak_auth_describe)"
 if [ -n "$EXTRA_JAVA_OPTS" ]; then
     echo "Extra JVM Opts: $EXTRA_JAVA_OPTS"
 fi

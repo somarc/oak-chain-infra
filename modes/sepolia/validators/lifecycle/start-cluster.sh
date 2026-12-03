@@ -10,6 +10,8 @@ WATCHDOG_SCRIPT="$MOCK_VALIDATORS_DIR/monitoring/validator-failure-watchdog.sh"
 LOAD_OBSERVER_SCRIPT="$MOCK_VALIDATORS_DIR/monitoring/load-bottleneck-observer.sh"
 # shellcheck source=../../../mock/validators/lifecycle/lib/blob-storage.sh
 source "$MOCK_VALIDATORS_DIR/lifecycle/lib/blob-storage.sh"
+# shellcheck source=../../../mock/validators/lifecycle/lib/validator-auth.sh
+source "$MOCK_VALIDATORS_DIR/lifecycle/lib/validator-auth.sh"
 export LIFECYCLE_DIR="$SCRIPT_DIR"
 PID_DIR="${PID_DIR:-$HOME/oak-chain/pids}"
 LOG_DIR="${LOG_DIR:-$HOME/oak-chain/logs}"
@@ -218,6 +220,12 @@ if ! oak_blob_require; then
   exit 1
 fi
 echo "• Blob storage: $(oak_blob_describe)"
+# Validator API token (lib/validator-auth.sh): validators and the OPS proxy inherit it, never as a -D option.
+# Validators on several hosts need the same token: export OAK_VALIDATOR_AUTH_TOKEN on each.
+if ! oak_auth_ensure || ! oak_auth_refuse_token_java_opts "${EXTRA_JAVA_OPTS:-}"; then
+  exit 1
+fi
+echo "• Validator auth: token from $(oak_auth_describe)"
 
 if [ "$CLUSTER_SIZE" != "3" ] && [ "$CLUSTER_SIZE" != "5" ]; then
   echo "Invalid OAK_CLUSTER_SIZE=$CLUSTER_SIZE (expected 3 or 5)"
@@ -519,6 +527,7 @@ else
       cd "$OPS_EDGE_WORKER_DIR"
       OPS_MOCK_MODE="$OPS_PROXY_MODE" \
       OPS_UPSTREAM_BASE="$OPS_PROXY_UPSTREAM" \
+      OPS_UPSTREAM_AUTH_TOKEN="$OAK_VALIDATOR_AUTH_TOKEN" \
       OPS_MOCK_PORT="$OPS_PROXY_PORT" \
       nohup node src/ops-api-worker.mjs > "$OPS_PROXY_LOG_FILE" 2>&1 &
       echo $! > "$OPS_PROXY_PID_FILE"

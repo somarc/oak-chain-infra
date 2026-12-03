@@ -9,6 +9,8 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../../mock/validators/lifecycle/lib/blob-storage.sh
 source "$SCRIPT_DIR/../../../mock/validators/lifecycle/lib/blob-storage.sh"
+# shellcheck source=../lifecycle/lib/validator-auth.sh
+source "$SCRIPT_DIR/../../../mock/validators/lifecycle/lib/validator-auth.sh"
 
 detect_workspace_root() {
     if [ -n "${OAK_ROOT:-}" ] && [ -d "${OAK_ROOT}/jackrabbit-oak" ]; then
@@ -335,6 +337,11 @@ echo ""
 # no blob setting is passed as a -D option, so no secret shows up in ps.
 oak_blob_default_local "$HOME/oak-chain"
 echo "Blob Storage: $(oak_blob_describe)"
+# The validator reads OAK_VALIDATOR_AUTH_TOKEN from the environment; launchers have exported it already.
+if ! oak_auth_ensure || ! oak_auth_refuse_token_java_opts "$EXTRA_JAVA_OPTS"; then
+    exit 1
+fi
+echo "Validator Auth: token from $(oak_auth_describe)"
 if ! oak_blob_require; then
     exit 1
 fi

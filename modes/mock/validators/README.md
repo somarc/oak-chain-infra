@@ -181,6 +181,32 @@ Binaries are uploaded only as the validator-hosted payload of the write proposal
 base64 `binaryData`) and read back through `GET /v1/binary/download-url/{blobId}` (signed URL);
 `tests/integration/test-binary-upload.sh` proves the round trip.
 
+## Validator API token
+
+Every local cluster runs with a validator API token (`OAK_VALIDATOR_AUTH_TOKEN`). A validator with a token
+answers 401 unless the `Authorization` header carries it, on every route but `/health`,
+`/health/{local,deep,cluster}` and `/v1/ops/snapshots/{health,runtime,storage}`; validators send it to each
+other.
+
+- The first launch creates `~/.config/oak-chain/validator-auth-token` (mode 0600, 32 random bytes as hex);
+  every later launch and every cluster of this user on this host reuse it. `OAK_VALIDATOR_AUTH_TOKEN_FILE`
+  moves it. A token file other users can read is refused.
+- An exported `OAK_VALIDATOR_AUTH_TOKEN` wins over the file: export the same value on every host whose
+  validators form one cluster.
+- The validators and the OPS proxy (`OPS_UPSTREAM_AUTH_TOKEN`) inherit the token through the environment.
+  It is never a `-D` option (`EXTRA_JAVA_OPTS` with `-Doak.validator.auth.token` is refused), never in the
+  launch record and never printed. The launch record names its source (`OAK_VALIDATOR_AUTH=file|environment`)
+  and the file; `member.sh` restarts a member from that source and refuses a cluster launched without a token.
+- Scripts call validators through `oak_vcurl` (`lifecycle/lib/validator-auth.sh`), which hands curl the
+  header from a 0600 config file (`~/.config/oak-chain/validator-auth.curlrc`), so the token is not on a
+  command line either. The `oak-chain` CLI, the consensus harness and the federation tools read the same
+  token (`src/validator-auth.mjs`).
+- Validators compare the header with the token itself (`Authorization: <token>`); that is what the scripts
+  send. The OPS proxy sends `Authorization: Bearer <token>`, which validators accept once their jar takes
+  the Bearer form; until then its calls to guarded routes get 401.
+- Read the token for a manual call: `curl -H "Authorization: $(cat ~/.config/oak-chain/validator-auth-token)" ...`,
+  or source `lifecycle/lib/validator-auth.sh`, run `oak_auth_load` and use `oak_vcurl`.
+
 ## OPS Proxy Environment Overrides
 
 - `OPS_EDGE_WORKER_DIR` (default: `<OAK>/oak-chain-edge-worker`)
@@ -189,6 +215,8 @@ base64 `binaryData`) and read back through `GET /v1/binary/download-url/{blobId}
 - `OPS_PROXY_UPSTREAM` (default: `http://127.0.0.1:8090`)
 - `OPS_PROXY_PORT` (default: `8787`)
 - `OAK_BLOB_*` (default: file store under `CLUSTER_RUNTIME_ROOT/blobs`; see [Blob storage](#blob-storage))
+- `OAK_VALIDATOR_AUTH_TOKEN` / `OAK_VALIDATOR_AUTH_TOKEN_FILE` (default: token file
+  `~/.config/oak-chain/validator-auth-token`, created on first launch; see [Validator API token](#validator-api-token))
 - `ENABLE_WATCHDOG` (default: `true`)
 - `WATCHDOG_INTERVAL_SECONDS` (default: `5`)
 - `CLUSTER_RUNTIME_ROOT` (default: `$HOME/oak-chain`)

@@ -3,6 +3,10 @@
 # (status-cluster.sh), the launch record's consensus jar, and each member's federation view.
 set -euo pipefail
 
+# shellcheck source=lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATUS_CLUSTER_SCRIPT="$SCRIPT_DIR/status-cluster.sh"
 CONFIG_DIR="$(cd "$SCRIPT_DIR/../config" && pwd)"
@@ -30,7 +34,7 @@ esac
 # One line per member from GET /v1/federation.
 federation_line() {
   local port="$1"
-  curl -s --max-time 3 "http://127.0.0.1:$port/v1/federation" 2>/dev/null | node -e '
+  oak_vcurl -s --max-time 3 "http://127.0.0.1:$port/v1/federation" 2>/dev/null | node -e '
 let raw = "";
 process.stdin.on("data", (chunk) => { raw += chunk; });
 process.stdin.on("end", () => {

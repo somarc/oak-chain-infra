@@ -8,6 +8,8 @@ source "$SCRIPT_DIR/lib/root-guard.sh"
 source "$SCRIPT_DIR/lib/launch-record.sh"
 # shellcheck source=lib/blob-storage.sh
 source "$SCRIPT_DIR/lib/blob-storage.sh"
+# shellcheck source=lib/validator-auth.sh
+source "$SCRIPT_DIR/lib/validator-auth.sh"
 export OAK_BLOCKCHAIN_MODE="${OAK_BLOCKCHAIN_MODE:-mock}"
 export OAK_RATE_LIMIT_ENABLED="${OAK_RATE_LIMIT_ENABLED:-false}"
 export OAK_CLUSTER_ENV="${OAK_CLUSTER_ENV:-test}"
@@ -167,6 +169,13 @@ if ! oak_blob_require || ! oak_blob_refuse_secret_java_opts "${EXTRA_JAVA_OPTS:-
   exit 1
 fi
 echo "• Blob storage: $(oak_blob_describe)"
+
+# Validator API token (lib/validator-auth.sh): every validator and the OPS proxy get the same token through the
+# environment, never as a -D option.
+if ! oak_auth_ensure || ! oak_auth_refuse_token_java_opts "${EXTRA_JAVA_OPTS:-}"; then
+  exit 1
+fi
+echo "• Validator auth: token from $(oak_auth_describe)"
 
 # The validator stores of this root reference blobs in the store the cluster was launched with
 # (its launch record). Refuse to relaunch them against another bucket/container: their binaries
@@ -733,7 +742,8 @@ fi
 # restarted on its own rejoins with exactly the membership its peers were launched with.
 # EXTRA_JAVA_OPTS carries the sharding flags of multi-cluster topologies; without it a
 # restarted member would come back unsharded. Format: lib/launch-record.sh.
-# The blob store goes in by name only (lib/blob-storage.sh): never a key or connection string.
+# The blob store and the token's source go in by name only (lib/blob-storage.sh, lib/validator-auth.sh): never a
+# key, connection string or token.
 write_launch_record() {
   local -a blob_pairs=()
   local pair
@@ -741,6 +751,7 @@ write_launch_record() {
     blob_pairs+=("$pair")
   done <<EOF
 $(oak_blob_record_pairs)
+$(oak_auth_record_pairs)
 EOF
   oak_launch_record_write "$PID_DIR/cluster-launch.env" \
     "OAK_CLUSTER_NAME=$CLUSTER_NAME" \
@@ -789,6 +800,7 @@ else
     echo "• Starting OPS proxy on :$OPS_PROXY_PORT (mode=$OPS_PROXY_MODE upstream=$OPS_PROXY_UPSTREAM)"
     OPS_MOCK_MODE="$OPS_PROXY_MODE" \
       OPS_UPSTREAM_BASE="$OPS_PROXY_UPSTREAM" \
+      OPS_UPSTREAM_AUTH_TOKEN="$OAK_VALIDATOR_AUTH_TOKEN" \
       OPS_MOCK_PORT="$OPS_PROXY_PORT" \
       launch_detached_process "$OPS_PROXY_PID_FILE" "$OPS_PROXY_LOG_FILE" \
         bash -lc "cd \"$OPS_EDGE_WORKER_DIR\" && exec node src/ops-api-worker.mjs"

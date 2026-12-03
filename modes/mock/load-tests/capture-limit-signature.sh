@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../validators/lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../validators/lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 OPS_BASE="${OPS_BASE:-http://127.0.0.1:8787}"
 # Empty LEADER_BASE = find the leader before every sample from each node's /health currentRole
 # (never from the OPS overview, whose leader defaults to node 0).
@@ -32,10 +36,10 @@ while [ "$(date +%s)" -lt "$end_ts" ]; do
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
   leader_url="${LEADER_BASE:-$(find_leader_url || true)}"
-  overview_json="$(curl -s "$OPS_BASE/ops/v1/overview" || true)"
+  overview_json="$(oak_vcurl -s "$OPS_BASE/ops/v1/overview" || true)"
   queue_json=""
   if [ -n "$leader_url" ]; then
-    queue_json="$(curl -s "$leader_url/v1/proposals/queue/stats" || true)"
+    queue_json="$(oak_vcurl -s "$leader_url/v1/proposals/queue/stats" || true)"
   fi
 
   if [ -z "$overview_json" ] || [ -z "$queue_json" ]; then

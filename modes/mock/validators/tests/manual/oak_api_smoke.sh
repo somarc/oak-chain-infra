@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -u
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 BASES=("http://localhost:8090" "http://localhost:8092" "http://localhost:8094")
 PATHS=(
   "/health"
@@ -33,7 +37,7 @@ for base in "${BASES[@]}"; do
   for path in "${PATHS[@]}"; do
     url="${base}${path}"
     : > /tmp/oak_api_body.txt
-    status=$(curl -s -o /tmp/oak_api_body.txt -w "%{http_code}" "$url" || true)
+    status=$(oak_vcurl -s -o /tmp/oak_api_body.txt -w "%{http_code}" "$url" || true)
     body=$(head -c 120 /tmp/oak_api_body.txt | tr '\n' ' ')
     printf "%3s %-45s %s\n" "$status" "$path" "$body"
   done
@@ -52,13 +56,13 @@ for base in "${BASES[@]}"; do
   for path in "${POSTS[@]}"; do
     url="${base}${path}"
     : > /tmp/oak_api_body.txt
-    status=$(curl -s -o /tmp/oak_api_body.txt -w "%{http_code}" -X POST "$url" || true)
+    status=$(oak_vcurl -s -o /tmp/oak_api_body.txt -w "%{http_code}" -X POST "$url" || true)
     body=$(head -c 120 /tmp/oak_api_body.txt | tr '\n' ' ')
     printf "%3s %-45s %s\n" "$status" "$path" "$body"
   done
   dummy="${base}/v1/proposals/does-not-exist/status"
   : > /tmp/oak_api_body.txt
-  status=$(curl -s -o /tmp/oak_api_body.txt -w "%{http_code}" "$dummy" || true)
+  status=$(oak_vcurl -s -o /tmp/oak_api_body.txt -w "%{http_code}" "$dummy" || true)
   body=$(head -c 120 /tmp/oak_api_body.txt | tr '\n' ' ')
   printf "%3s %-45s %s\n" "$status" "/v1/proposals/{id}/status" "$body"
 

@@ -122,6 +122,15 @@ Cloudflare R2 or S3-compatible stores, or `azure`) and its settings in your own 
 written to a launch record or printed. The lifecycle scripts refuse to start with the names of any
 missing variables. Profiles and per-cluster overrides: `modes/mock/validators/README.md`, "Blob storage".
 
+## Validator API token
+
+Local validators (mock and Sepolia) run with an API token: the first launch creates
+`~/.config/oak-chain/validator-auth-token` (mode 0600), which every cluster of this user on this host
+shares; an exported `OAK_VALIDATOR_AUTH_TOKEN` wins (export the same value on every host of a cluster).
+Validators and the OPS proxy inherit it through the environment; it never appears as a `-D` flag, in a
+launch record or in output. The lifecycle and test scripts, the `oak-chain` CLI and the harness send it
+for you. Details: `modes/mock/validators/README.md`, "Validator API token".
+
 ## Layout
 
 - `fixtures/binaries/`

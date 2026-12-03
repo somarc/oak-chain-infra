@@ -9,6 +9,9 @@ Validator-only local operations for Oak Chain Sepolia mode.
   bucket/container (AWS S3, Cloudflare R2 or Azure Blob) configured from your shell, which validators on
   several hosts need: same contract and profiles as mock mode (`../../mock/validators/README.md`,
   "Blob storage").
+- Validators run with an API token: `~/.config/oak-chain/validator-auth-token`, created on first launch,
+  or an exported `OAK_VALIDATOR_AUTH_TOKEN` (the same value on every host of the cluster). Same contract as
+  mock mode (`../../mock/validators/README.md`, "Validator API token").
 - Excludes Sling starter, EDS startup, and SDK build orchestration.
 
 ## Key Scripts

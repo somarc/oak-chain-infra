@@ -11,6 +11,10 @@
 
 set -e
 
+# shellcheck source=../../lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "$SCRIPT_DIR/config.sh" ]; then
     # Optional local overrides for validator URL, wallets, and fixture paths.
@@ -61,7 +65,7 @@ check_validator() {
     echo -e "${CYAN}🏛️  Checking Validator Status${NC}"
     echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     
-    if ! curl -s -f "$VALIDATOR_URL/health" > /dev/null 2>&1; then
+    if ! oak_vcurl -s -f "$VALIDATOR_URL/health" > /dev/null 2>&1; then
         echo -e "${RED}❌ Validator not responding at $VALIDATOR_URL${NC}"
         echo -e "${YELLOW}   Start with: ./local-dev.sh start validators${NC}"
         exit 1
@@ -69,7 +73,7 @@ check_validator() {
     
     echo -e "${GREEN}✅ Validator online${NC}"
     
-    HEALTH_JSON=$(curl -s "$VALIDATOR_URL/health")
+    HEALTH_JSON=$(oak_vcurl -s "$VALIDATOR_URL/health")
     LOCAL_PREFIXES=$(echo "$HEALTH_JSON" | jq -r '.sharding.localPrefixes // empty' 2>/dev/null || true)
 
     if [ -z "$TEST_WALLET" ]; then
@@ -140,7 +144,7 @@ submit_proposal() {
 
     echo -e "${YELLOW}   Submitting to validator (multipart form data)...${NC}"
 
-    RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "$VALIDATOR_URL/v1/propose-write" \
+    RESPONSE=$(oak_vcurl -s -w "\n%{http_code}" -X POST "$VALIDATOR_URL/v1/propose-write" \
         -H "Expect:" \
         "${OAK_TX_MULTIPART_ARGS[@]}" \
         -F "file=@${BINARY_FILE};type=${MIME_TYPE}")
@@ -191,7 +195,7 @@ wait_for_write() {
 
     local remaining=$WRITE_WAIT_SECONDS
     while [ "$remaining" -gt 0 ]; do
-        OPERATION_RESPONSE=$(curl -s "$VALIDATOR_URL/v1/ops/operations/$OPERATION_ID")
+        OPERATION_RESPONSE=$(oak_vcurl -s "$VALIDATOR_URL/v1/ops/operations/$OPERATION_ID")
         OPERATION_STATE=$(echo "$OPERATION_RESPONSE" | jq -r '.state // empty' 2>/dev/null || true)
         SOURCE_STATE=$(echo "$OPERATION_RESPONSE" | jq -r '.sourceState // "unknown"' 2>/dev/null || echo "unknown")
         DURABILITY_STATE=$(echo "$OPERATION_RESPONSE" | jq -r '.durabilityState // "unknown"' 2>/dev/null || echo "unknown")

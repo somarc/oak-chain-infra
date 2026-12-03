@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
+# shellcheck source=../../../mock/validators/lifecycle/lib/validator-auth.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../mock/validators/lifecycle/lib/validator-auth.sh"
+oak_auth_load
+
 HOST="${HOST:-http://127.0.0.1}"
 CLUSTER_SIZE="${OAK_CLUSTER_SIZE:-3}"
 PORTS=()
@@ -22,11 +26,11 @@ fi
 for port in "${PORTS[@]}"; do
   url="$HOST:$port/health"
   body_file="/tmp/oak-health-$port.json"
-  code="$(curl -s -o "$body_file" -w "%{http_code}" "$url" || true)"
+  code="$(oak_vcurl -s -o "$body_file" -w "%{http_code}" "$url" || true)"
   [ -n "$code" ] || code="000"
   if [ "$code" = "000" ] && [ "$HOST" = "http://localhost" ]; then
     # Fallback for environments where localhost resolution/path differs from loopback literal.
-    code="$(curl -s -o "$body_file" -w "%{http_code}" "http://127.0.0.1:$port/health" || true)"
+    code="$(oak_vcurl -s -o "$body_file" -w "%{http_code}" "http://127.0.0.1:$port/health" || true)"
     [ -n "$code" ] || code="000"
   fi
   if [ "$code" != "200" ]; then
@@ -46,7 +50,7 @@ except Exception:
 PY
 )
   chain_file="/tmp/oak-blockchain-$port.json"
-  chain_code="$(curl -s -o "$chain_file" -w "%{http_code}" "$HOST:$port/v1/blockchain/config" || true)"
+  chain_code="$(oak_vcurl -s -o "$chain_file" -w "%{http_code}" "$HOST:$port/v1/blockchain/config" || true)"
   [ -n "$chain_code" ] || chain_code="000"
   if [ "$chain_code" = "200" ]; then
     chain_info=$(python3 - "$chain_file" <<'PY'
@@ -70,7 +74,7 @@ PY
   echo "validator:$port status=UP role=$role $chain_info"
 done
 
-ops_code="$(curl -s -o /tmp/oak-ops-proxy.json -w "%{http_code}" "$OPS_PROXY_URL/ops/v1/overview" || true)"
+ops_code="$(oak_vcurl -s -o /tmp/oak-ops-proxy.json -w "%{http_code}" "$OPS_PROXY_URL/ops/v1/overview" || true)"
 [ -n "$ops_code" ] || ops_code="000"
 if [ "$ops_code" = "200" ]; then
   echo "ops-proxy:UP url=$OPS_PROXY_URL"

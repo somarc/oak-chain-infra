@@ -99,9 +99,11 @@ test('member.sh restarts a member with the launch record\'s jar and sha256, and 
   const port = await freePort();
   try {
     await mkdir(path.join(root, 'pids'), { recursive: true });
+    await writeFile(path.join(root, 'auth-token'), 'member-token\n', { mode: 0o600 });
     await writeFile(path.join(root, 'pids/cluster-launch.env'), [
       '# test', 'OAK_CLUSTER_SIZE=3', `OAK_VALIDATOR_HTTP_BASE_PORT=${port}`, 'OAK_VALIDATOR_HTTP_PORT_STEP=2',
-      `OAK_CONSENSUS_JAR=${jar}`, `OAK_CONSENSUS_JAR_SHA256=${sha}`, '',
+      `OAK_CONSENSUS_JAR=${jar}`, `OAK_CONSENSUS_JAR_SHA256=${sha}`,
+      'OAK_VALIDATOR_AUTH=file', `OAK_VALIDATOR_AUTH_TOKEN_FILE=${path.join(root, 'auth-token')}`, '',
     ].join('\n'));
     // Stand-in launcher: records the jar it was handed, then idles briefly (it never binds a port).
     const stub = path.join(dir, 'stub-launcher.sh');
