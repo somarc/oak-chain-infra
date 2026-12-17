@@ -153,9 +153,13 @@ test('keys map to lifecycle script actions with confirmation for destructive one
     const ctx = { busy: false, config, snapshot };
     let ui = initialUiState();
 
-    let result = handleKey(ui, 's', ctx);
-    assert.equal(result.action, null, 'nothing to start when every member and the OPS proxy are up');
+    const allServices = { ...snapshot, sidecars: { observer: true, sleep: true, watchdog: true } };
+    let result = handleKey(ui, 's', { ...ctx, snapshot: allServices });
+    assert.equal(result.action, null, 'nothing to start when every member, the OPS proxy and every service are up');
     assert.match(result.state.message.text, /already running; nothing to start/);
+    result = handleKey(ui, 's', ctx);
+    assert.deepEqual(result.action, { args: [], label: 'start services', script: 'start-services.sh', type: 'run' },
+      'with every member up, s starts the services that died (the fixture\'s watchdog)');
 
     const partial = { busy: false, config, snapshot: snapshotFor(config, ['up', 'up', 'crashed']) };
     result = handleKey(ui, 's', partial);
@@ -499,6 +503,212 @@ test('member.sh starts, stops, kills and refuses membership drift', { timeout: 6
     } catch (_error) {
       // Already stopped.
     }
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+function withRuntime(snapshot, overrides = {}) {
+  snapshot.members.forEach((member) => {
+    if (member.alive) {
+      member.runtime = { ingressAuth: null, jar: '/j.jar', jarLabel: '24d4367b7b', jdkHome: '/jdk27', jdkVersion: '27.0.1.1', ...(overrides[member.id] ?? {}) };
+      member.security = { authRequired: true, ingressAuth: 'ml-dsa-65', status: 200, tls: false, verifyOnApply: true, ...(overrides.security?.[member.id] ?? {}) };
+    }
+  });
+  snapshot.trustedKeys = 3;
+  snapshot.next = { jarLabel: '24d4367b7b', javaVersion: '27.0.1.1' };
+  return snapshot;
+}
+
+test('members show their JDK and jar, drift is called out, and security reads as each member reports it', async () => {
+  const { config, root } = await baseConfig({ OAK_BLOB_BACKEND: 'file' });
+  try {
+    const render = (snapshot, op = null) => stripAnsi(renderConsole({
+      config, height: 34, now: 0, op, output: op ? ['x'] : [], snapshot, ui: initialUiState(), width: 170,
+    }).join('\n'));
+    const base = withRuntime(snapshotFor(config, ['up', 'up', 'up']));
+    base.blob.types = ['file'];
+    let text = render(base);
+    assert.match(text, /blob file ~?\/.*blobs/, 'the file backend shows its directory, not "file?"');
+    assert.match(text, /id state\s+role\s+http\s+pid\s+uptime\s+view\s+jdk\s+jar/);
+    assert.match(text, /0\s+● up\s+LEADER\s+:8090\s+1000\s+1m05s\s+—\s+27\.0\.1\.1\s+24d4367b7b/);
+    assert.match(text, /● blob file/);
+    assert.match(text, /○ observer off {3}● sleep-guard|● sleep-guard {3}✕ watchdog down {3}○ observer off/);
+    assert.match(text, /SECURITY\s+● token required {3}● ingress ml-dsa-65 \(3 trusted keys\) {3}● verify on apply {3}○ tls off/);
+    assert.doesNotMatch(text, /members run different/);
+
+    const drift = withRuntime(snapshotFor(config, ['up', 'up', 'up']), {
+      2: { jarLabel: 'oak-segment-consensus.jar', jdkVersion: '21.0.5' },
+      security: { 2: { ingressAuth: 'off' } },
+    });
+    text = render(drift);
+    assert.match(text, /▲ members run different JDKs: 0,1 → 27\.0\.1\.1 · 2 → 21\.0\.5/);
+    assert.match(text, /▲ members run different jars: 0,1 → 24d4367b7b · 2 → oak-segment-consensus\.jar/);
+    assert.match(text, /▲ ingress mixed: 0,1 ml-dsa-65 · 2 off/);
+
+    const rejected = withRuntime(snapshotFor(config, ['up', 'up', 'up']));
+    rejected.members.forEach((member) => { member.security = { status: 401 }; });
+    assert.match(render(rejected), /✕ the validators reject this console's token \(HTTP 401\)/);
+    const silent = snapshotFor(config, ['up', 'up', 'up']);
+    assert.match(render(silent), /SECURITY\s+— no member answered \/v1\/config\/osgi/);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('the pane says when the cluster changed outside the console since its last operation', async () => {
+  const launchedAt = Date.parse('2026-12-17T03:12:52Z');
+  const { config, root } = await baseConfig();
+  try {
+    await writeFile(path.join(root, 'pids/cluster-launch.env'), `OAK_CLUSTER_SIZE=3\nLAUNCHED_AT=2026-12-17T03:12:52Z\n`);
+    const attached = await resolveConsoleConfig({ env: { HOME: '/home/op', CLUSTER_RUNTIME_ROOT: root }, repoRoot });
+    const op = { args: [], code: 0, endedAt: launchedAt - 14 * 60_000, label: 'stop cluster', script: 'stop-cluster.sh', startedAt: launchedAt - 14 * 60_000 - 6_000 };
+    const snapshot = { ...snapshotFor(attached, ['up', 'up', 'up']), at: launchedAt + 60_000 };
+    const text = stripAnsi(renderConsole({
+      config: attached, height: 32, now: launchedAt + 60_000, op, output: ['── stop cluster', 'stopped'], snapshot, ui: initialUiState(), width: 160,
+    }).join('\n'));
+    assert.match(text, /ATTACHED {2}● cluster already running · 3\/3 up/);
+    assert.match(text, /Since this console's last operation \(stop cluster, \d\d:\d\d:\d\d\), the cluster was launched at \d\d:\d\d:\d\d outside it\./);
+    assert.doesNotMatch(text, /✔ stop cluster/, 'a finished stop is not shown as the state of a running cluster');
+
+    const quiet = { ...op, endedAt: launchedAt + 10_000 };
+    const restarted = { ...snapshot, members: snapshot.members.map((member) => (member.id === 2 ? { ...member, uptimeMs: 20_000 } : member)) };
+    const memberText = stripAnsi(renderConsole({
+      config: attached, height: 32, now: launchedAt + 60_000, op: quiet, output: ['x'], snapshot: restarted, ui: initialUiState(), width: 160,
+    }).join('\n'));
+    assert.match(memberText, /validator-2 started outside it/);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('help, the ingress toggle and hints guide the next action', async () => {
+  const { config, root } = await baseConfig({ EXTRA_JAVA_OPTS: '-Dfoo=1 -Doak.consensus.ingressAuth=ml-dsa-65 -Dbar=2' });
+  try {
+    assert.equal(config.next.ingressAuth, 'ml-dsa-65', 'a legacy -D flag counts as the recorded mode');
+    const ctx = { busy: false, config, snapshot: snapshotFor(config, ['stopped', 'stopped', 'stopped']) };
+    let ui = initialUiState();
+
+    ui = handleKey(ui, '?', ctx).state;
+    assert.equal(ui.view, 'help');
+    const help = stripAnsi(renderConsole({ config, height: 34, now: 0, snapshot: ctx.snapshot, ui, width: 160 }).join('\n'));
+    assert.match(help, /HELP {2}\? or Esc closes/);
+    assert.match(help, /a member always restarts with the JDK, jar and options the cluster was launched with/);
+    assert.equal(handleKey(ui, '\u001b', ctx).state.view, 'ops');
+
+    ui = handleKey(initialUiState(), 'a', ctx).state;
+    assert.equal(ui.ingress, 'off');
+    const start = handleKey(ui, 's', ctx);
+    assert.equal(start.action.label, 'start cluster (ingress off)');
+    assert.deepEqual(start.action.env, { EXTRA_JAVA_OPTS: '-Dfoo=1 -Dbar=2', OAK_CONSENSUS_INGRESS_AUTH: 'off' },
+      'the chosen mode replaces the legacy flag, which would otherwise override it');
+    assert.equal(start.state.ingress, null, 'the toggle is one-shot: the start records it');
+    assert.equal(handleKey(handleKey(ui, 'a', ctx).state, 's', ctx).action.env.OAK_CONSENSUS_INGRESS_AUTH, 'ml-dsa-65');
+
+    const frame = (snapshot, uiState = initialUiState()) => stripAnsi(renderConsole({ config, height: 30, now: 0, snapshot, ui: uiState, width: 170 }).join('\n'));
+    assert.match(frame(ctx.snapshot, ui), /next start  java on PATH · workspace jar {3}\[f\] fresh ○ off {2}\[b\] build ○ off {2}\[a\] ingress ○ off \*/);
+    assert.match(frame(ctx.snapshot), /→ s starts the cluster/);
+    assert.match(frame(snapshotFor(config, ['up', 'up', 'crashed'])), /→ validator-2 is down: press 2, then u starts it/);
+    const services = snapshotFor(config, ['up', 'up', 'up']);
+    assert.match(frame(services), /→ watchdog down: s starts them/);
+    services.sidecars = { observer: true, sleep: true, watchdog: true };
+    assert.doesNotMatch(frame(services), /→/);
+    const drift = withRuntime(snapshotFor(config, ['up', 'up', 'up']), { 1: { jdkHome: '/jdk21', jdkVersion: '21.0.5' } });
+    assert.match(frame(drift), /→ validator-1 runs another JDK: press 1, then r restarts it on its peers' JDK/);
+    const restart = handleKey({ ...initialUiState(), selected: 1 }, 'r', { busy: false, config, snapshot: drift });
+    assert.deepEqual(restart.action.env, { OAK_JAVA_HOME: '/jdk27' }, 'no JDK recorded: the member restarts on the JDK its peers run');
+    assert.equal(handleKey({ ...initialUiState(), selected: 1 }, 'u', { busy: false, config, snapshot: drift }).action.env.OAK_JAVA_HOME, '/jdk27');
+    assert.equal(handleKey({ ...initialUiState(), selected: 0 }, 'r', { busy: false, config, snapshot: drift }).action.env, undefined,
+      'peers that disagree name no JDK');
+    assert.equal(handleKey({ ...initialUiState(), selected: 1 }, 't', { busy: false, config, snapshot: drift }).action.env, undefined);
+    const split = withRuntime(snapshotFor(config, ['up', 'up', 'up']), { 1: { jdkHome: '/jdk21', jdkVersion: '21.0.5' }, 2: { jdkHome: '/jdk25', jdkVersion: '25' } });
+    assert.match(frame(split), /→ members differ and no JDK is recorded: x then s restarts all on one JDK \(stores kept\)/);
+    const pathDiffers = withRuntime(snapshotFor(config, ['up', 'up', 'up']));
+    pathDiffers.next = { javaHome: '/jdk21', jarLabel: null, javaVersion: '21.0.5' };
+    assert.match(frame(pathDiffers), /▲ java on PATH is 21\.0\.5, members run 27\.0\.1\.1: u and r keep 27\.0\.1\.1, a cluster start would use 21\.0\.5/);
+    assert.match(frame(pathDiffers), /next start  java on PATH \(21\.0\.5\) · workspace jar/);
+    pathDiffers.next = { javaHome: '/jdk27', jarLabel: null, javaVersion: '27.0.1.1' };
+    assert.doesNotMatch(frame(pathDiffers), /java on PATH is/);
+    const narrow = stripAnsi(renderConsole({ config, height: 30, now: 0, snapshot: split, ui: initialUiState(), width: 120 }).join('\n'));
+    assert.match(narrow, /→ members differ and no JDK is recorded: x then s restarts all on one JDK \(stores kept\) ─/,
+      'a hint too long for the toggles line takes the rule above it, uncut');
+    assert.match(narrow, /\[a\] ingress ● ml-dsa-65\n/);
+    assert.equal(narrow.split('\n').length, 30);
+    assert.match(frame(drift), / cluster s start {2}x stop all │ member ↑↓\/0-4 select {2}u start {2}t stop {2}r restart {2}k kill │ l member log {2}\? help {2}q quit/);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('config restores the recorded JDK, ingress mode and blob directory for the scripts it runs', async () => {
+  const root = await tempRuntime();
+  try {
+    await writeFile(path.join(root, 'pids/cluster-launch.env'), [
+      'OAK_CLUSTER_SIZE=3', 'OAK_BLOB_BACKEND=file', 'OAK_BLOB_FILE_PATH=/data/blobs', 'OAK_JAVA_HOME=/jdk27',
+      'OAK_CONSENSUS_INGRESS_AUTH=ml-dsa-65', 'OAK_CONSENSUS_JAR=/jars/a.jar', '',
+    ].join('\n'));
+    const config = await resolveConsoleConfig({ env: { HOME: '/home/op', CLUSTER_RUNTIME_ROOT: root }, repoRoot });
+    assert.equal(config.blobStore, 'file /data/blobs');
+    assert.deepEqual(config.next, { ingressAuth: 'ml-dsa-65', jar: '/jars/a.jar', javaHome: '/jdk27' });
+    assert.equal(config.childEnv.OAK_JAVA_HOME, '/jdk27');
+    const pinnedDrift = withRuntime(snapshotFor(config, ['up', 'up', 'up']), { 1: { jdkHome: '/jdk21', jdkVersion: '21.0.5' } });
+    assert.equal(handleKey({ ...initialUiState(), selected: 1 }, 'r', { busy: false, config, snapshot: pinnedDrift }).action.env, undefined,
+      'a recorded JDK is restored by member.sh itself');
+    assert.equal(config.childEnv.OAK_CONSENSUS_INGRESS_AUTH, 'ml-dsa-65');
+    assert.equal(config.childEnv.OAK_BLOB_FILE_PATH, '/data/blobs');
+    assert.equal(config.trustedKeysFile, path.join(root, 'pq-trusted-keys.txt'));
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test('probe reports each member\'s runtime and security with the console token', async () => {
+  const root = await tempRuntime();
+  try {
+    await writeFile(path.join(root, 'pids/validator-0.pid'), `${process.pid}\n`);
+    await writeFile(path.join(root, 'pq-trusted-keys.txt'), 'validator-0 A\nvalidator-1 B\nvalidator-2 C\n');
+    const config = await resolveConsoleConfig({
+      env: { HOME: '/h', CLUSTER_RUNTIME_ROOT: root, OAK_JAVA_HOME: '/jdk27', OAK_VALIDATOR_AUTH_TOKEN: 'console-token', OAK_VALIDATOR_HTTP_BASE_PORT: '18090' },
+      repoRoot,
+    });
+    const auth = [];
+    const fetchImpl = async (url, init) => {
+      if (url === 'http://127.0.0.1:18090/health') {
+        return new Response(JSON.stringify({ blobStoreType: 'file', clusterHealthy: true, currentRole: 'LEADER' }), { status: 200 });
+      }
+      if (url === 'http://127.0.0.1:18090/v1/config/osgi') {
+        auth.push(init.headers.Authorization);
+        return new Response(JSON.stringify({ components: { nodeRuntimeTuning: { ingress_auth: 'ml-dsa-65' } } }), { status: 200 });
+      }
+      throw new Error('connection refused');
+    };
+    const described = [];
+    const runtime = {
+      describe: async (proc) => { described.push(proc); return { jarLabel: 'abc', jdkVersion: '27' }; },
+      jarLabelOf: async () => null,
+      jdkVersionOf: async (home) => (home === '/jdk27' ? '27.0.1.1' : null),
+    };
+    const psImpl = async () => new Map([[process.pid, { command: '/jdk27/bin/java -jar /a.jar', uptimeMs: 9_000 }]]);
+    const snapshot = await probeCluster(config, { fetchImpl, psImpl, runtime });
+    assert.equal(snapshot.members[0].uptimeMs, 9_000);
+    assert.deepEqual(described, [{ command: '/jdk27/bin/java -jar /a.jar', pid: process.pid }]);
+    assert.deepEqual(snapshot.members[0].runtime, { jarLabel: 'abc', jdkVersion: '27' });
+    assert.equal(snapshot.members[0].security.ingressAuth, 'ml-dsa-65');
+    assert.equal(snapshot.members[1].security, null, 'members that are down are not asked');
+    assert.deepEqual(auth, ['Bearer console-token']);
+    assert.equal(snapshot.trustedKeys, 3);
+    assert.deepEqual(snapshot.next, { javaHome: '/jdk27', jarLabel: null, javaVersion: '27.0.1.1' });
+
+    // Without a recorded JDK the snapshot names the java a start would run from PATH.
+    const unpinned = await resolveConsoleConfig({
+      env: { HOME: '/h', CLUSTER_RUNTIME_ROOT: root, OAK_VALIDATOR_AUTH_TOKEN: 'console-token', OAK_VALIDATOR_HTTP_BASE_PORT: '18090' },
+      repoRoot,
+    });
+    const asked = [];
+    const onPath = { ...runtime, javaHomeOnPath: async (env) => { asked.push(env.CLUSTER_RUNTIME_ROOT); return '/jdk27'; } };
+    assert.deepEqual((await probeCluster(unpinned, { fetchImpl, psImpl, runtime: onPath })).next,
+      { javaHome: '/jdk27', jarLabel: null, javaVersion: '27.0.1.1' });
+    assert.deepEqual(asked, [root], 'asked with the environment the scripts run in');
+  } finally {
     await rm(root, { force: true, recursive: true });
   }
 });
