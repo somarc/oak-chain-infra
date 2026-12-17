@@ -250,15 +250,39 @@ const ENV_FOR_JAVA_PROPERTY = {
 };
 
 const matches = (names, key) => names.some((name) => (name.endsWith('.') ? key.startsWith(name) : key === name));
+const variableFor = (key) => ENV_FOR_JAVA_PROPERTY[key]
+  ?? `OAK_${key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[.-]/g, '_').toUpperCase()}`.replace(/^OAK_OAK_/, 'OAK_');
+// Settings whose variable takes another value than the old -D option did, or a credential.
+const NOT_SAME_VALUE = ['oak.sharding.enabled', 'oak.cluster.session.timeout.minutes', 'validator.wallet.passphrase'];
 
 /** What to do instead of a -D option, or null when the option is not a validator setting. */
 export function validatorJavaPropertyAdvice(key) {
   if (!matches(REMOVED_JAVA_PROPERTIES, key) || matches(LIBRARY_JAVA_PROPERTIES, key)) return null;
   if (LAUNCHER_JAVA_PROPERTIES.includes(key)) return 'set by the launcher; drop it';
-  const env = ENV_FOR_JAVA_PROPERTY[key] ?? `OAK_${key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[.-]/g, '_').toUpperCase()}`
-    .replace(/^OAK_OAK_/, 'OAK_');
+  const env = variableFor(key);
   if (GONE_JAVA_PROPERTIES.includes(key)) return ENV_FOR_JAVA_PROPERTY[key] ? `gone; export ${env} instead` : 'gone; drop it';
   return ENV_NAMES.includes(env) ? `export ${env} instead` : 'no launcher variable; it is a property of the validator\'s --config files';
+}
+
+/**
+ * EXTRA_JAVA_OPTS of a launch record written before validators read config files: every -D validator setting
+ * whose variable takes the same value moves to that variable. Anything else stays, for the launcher to refuse.
+ */
+export function migrateRecordedJavaOpts(opts) {
+  const env = {};
+  const javaOpts = [];
+  for (const token of String(opts ?? '').split(/\s+/).filter(Boolean)) {
+    const match = /^-D([^=]+)=(.*)$/.exec(token);
+    const key = match?.[1];
+    const variable = key && validatorJavaPropertyAdvice(key)?.startsWith('export ') && !GONE_JAVA_PROPERTIES.includes(key)
+      && !NOT_SAME_VALUE.includes(key) ? variableFor(key) : null;
+    if (variable) env[variable] = match[2];
+    else javaOpts.push(token);
+  }
+  // Local prefixes turn sharding on by themselves.
+  const shardingOn = javaOpts.indexOf('-Doak.sharding.enabled=true');
+  if (shardingOn >= 0 && env.OAK_SHARDING_LOCAL_PREFIXES) javaOpts.splice(shardingOn, 1);
+  return { env, javaOpts: javaOpts.join(' ') };
 }
 
 /** [{ option, advice }] for every -D option in OPTS that is a validator setting. Values are never returned. */

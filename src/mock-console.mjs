@@ -15,6 +15,7 @@ import process from 'node:process';
 import { configuredIngressAuth, createRuntimeDescriber, probeSecurity, trustedKeyCount } from './cluster-runtime.mjs';
 import { flag, option } from './ops-tui.mjs';
 import { validatorAuthToken } from './validator-auth.mjs';
+import { migrateRecordedJavaOpts } from './validator-config.mjs';
 
 const DEFAULT_INTERVAL_MS = 2_000;
 const PROBE_TIMEOUT_MS = 1_500;
@@ -181,6 +182,14 @@ export async function resolveConsoleConfig({ options = {}, env = process.env, re
   const logDir = explicitRoot ? path.join(runtimeRoot, 'logs') : (env.LOG_DIR || path.join(runtimeRoot, 'logs'));
   const launchRecordPath = path.join(pidDir, 'cluster-launch.env');
   const launch = parseLaunchRecord(await readText(launchRecordPath));
+  // A record written before validators read config files holds their settings as -D options in
+  // EXTRA_JAVA_OPTS, which the launchers refuse: read it as if it named their variables.
+  const recordMigration = migrateRecordedJavaOpts(launch.EXTRA_JAVA_OPTS);
+  const migratedKeys = Object.keys(recordMigration.env);
+  if (migratedKeys.length > 0) {
+    launch.EXTRA_JAVA_OPTS = recordMigration.javaOpts;
+    for (const key of migratedKeys) launch[key] ||= recordMigration.env[key];
+  }
   const pick = (key, fallback) => env[key] || launch[key] || fallback;
 
   let size;
@@ -239,9 +248,14 @@ export async function resolveConsoleConfig({ options = {}, env = process.env, re
       jar: pick('OAK_CONSENSUS_JAR', ''),
       javaHome: pick('OAK_JAVA_HOME', ''),
     },
+    // A build launches the freshly built workspace jar, not a jar the record pins.
+    jarFromRecord: !env.OAK_CONSENSUS_JAR && Boolean(launch.OAK_CONSENSUS_JAR),
     authToken: validatorAuthToken(env),
     warnings: [],
   };
+  if (migratedKeys.length > 0) {
+    config.warnings.push(`the launch record predates validator config files; starts pass ${migratedKeys.join(', ')} instead of -D options`);
+  }
 
   for (const [key, field] of MEMBERSHIP_KEYS) {
     const recorded = launch[key];
@@ -272,7 +286,7 @@ export async function resolveConsoleConfig({ options = {}, env = process.env, re
     OAK_TUI: '0',
     PID_DIR: pidDir,
   };
-  for (const key of RESTORED_LAUNCH_KEYS) {
+  for (const key of [...RESTORED_LAUNCH_KEYS, ...migratedKeys]) {
     if (!env[key] && launch[key]) config.childEnv[key] = launch[key];
   }
   if (sizeSource === 'option') config.childEnv.OAK_CLUSTER_SIZE = String(size);
@@ -555,6 +569,7 @@ function reduceKey(state, key, ctx) {
       if (state.fresh) env.OAK_ALLOW_LIVE_ROOT = '1';
       // The chosen mode goes in as OAK_CONSENSUS_INGRESS_AUTH: written to every member's config and recorded.
       if (state.ingress) env.OAK_CONSENSUS_INGRESS_AUTH = state.ingress;
+      if (state.build && config.jarFromRecord) env.OAK_CONSENSUS_JAR = '';
       const action = runAction(
         `start cluster${state.fresh ? ' (fresh)' : ''}${state.build ? ' + build' : ''}${state.ingress ? ` (ingress ${state.ingress})` : ''}`,
         'start-cluster.sh',
@@ -986,7 +1001,8 @@ export function renderConsole(view) {
   const java = config.next.javaHome
     ? `java ${snapshot.next?.javaVersion ?? tildePath(config.next.javaHome, config.home)}`
     : `java on PATH${snapshot.next?.javaVersion ? ` (${snapshot.next.javaVersion})` : ''}`;
-  const jar = config.next.jar ? `jar ${snapshot.next?.jarLabel ?? path.basename(config.next.jar)}` : 'workspace jar';
+  const jar = config.next.jar && !(ui.build && config.jarFromRecord)
+    ? `jar ${snapshot.next?.jarLabel ?? path.basename(config.next.jar)}` : 'workspace jar';
   const toggles = [
     ` next start  ${paint(color, 'dim', `${java} · ${jar}`)}  `,
     ` ${paint(color, 'bold', '[f]')} fresh ${toggle(ui.fresh)}`,
