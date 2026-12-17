@@ -665,6 +665,15 @@ if [ "$BUILD_ON_START" = "true" ]; then
   build_consensus_jars
 fi
 
+# Members read every setting from <store>/config; a jar from before that would ignore --config. Refused here,
+# before anything is stopped or wiped, rather than by each member's launcher.
+launch_jar="${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar}"
+if [ -f "$launch_jar" ] && ! grep -aqF 'org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class' "$launch_jar"; then
+  echo "❌ $launch_jar predates validator configuration files: members would ignore --config."
+  echo "   Start with --build (the mock console's [b] build), or set OAK_CONSENSUS_JAR to a jar built since."
+  exit 1
+fi
+
 ensure_cluster_wallet
 
 echo "• Starting cluster '$CLUSTER_NAME'"

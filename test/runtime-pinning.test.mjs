@@ -277,6 +277,12 @@ test('start-cluster.sh records the JDK, refuses a bad one, and starts the servic
     assert.match(legacy.output, /-Doak\.federation\.mode: export OAK_FEDERATION_MODE instead/);
     assert.match(legacy.output, /-Doak\.gc\.binary\.grace\.ms: export OAK_GC_BINARY_GRACE_MS instead/);
     await assert.rejects(readFile(services), 'refused before anything was started');
+    const oldJar = path.join(dir, 'old.jar');
+    await writeFile(oldJar, 'a jar from before configuration files');
+    const unconfigurable = await start({ OAK_JAVA_HOME: jdk, OAK_CONSENSUS_JAR: oldJar });
+    assert.equal(unconfigurable.code, 1, unconfigurable.output);
+    assert.match(unconfigurable.output, /predates validator configuration files: members would ignore --config/);
+    await assert.rejects(readFile(services), 'an old jar is refused before anything was started');
 
     const good = await start({ OAK_JAVA_HOME: jdk, EXTRA_JAVA_OPTS: '-Doak.gc.backoff=0', OAK_GC_TAIL_INTERVAL_MS: '60000',
       OAK_SHARDING_LOCAL_PREFIXES: '00-7f', OAK_SHARDING_REMOTE_ROUTES: '80-ff=http://127.0.0.1:8190;ab-ff=http://127.0.0.1:8290' });

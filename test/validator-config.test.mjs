@@ -10,7 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  PIDS, buildValidatorConfig, configFileText, main, validatorJavaOptProblems, validatorJavaPropertyAdvice, writeValidatorConfig,
+  PIDS, buildValidatorConfig, configFileText, main, migrateRecordedJavaOpts, validatorJavaOptProblems, validatorJavaPropertyAdvice,
+  writeValidatorConfig,
 } from '../src/validator-config.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -172,6 +173,24 @@ test('validator -D options are refused with the variable to use; JVM and library
   assert.deepEqual(problems.map((p) => p.option), ['-Doak.sharding.local.prefixes', '-Dtls.keystore.password']);
   assert.ok(!JSON.stringify(problems).includes('SENTINEL'), 'values are never returned');
   assert.deepEqual(validatorJavaOptProblems(''), []);
+});
+
+test('a launch record\'s -D validator settings move to their variables when the value means the same there', () => {
+  assert.deepEqual(migrateRecordedJavaOpts('-Doak.consensus.ingressAuth=ml-dsa-65'),
+    { env: { OAK_CONSENSUS_INGRESS_AUTH: 'ml-dsa-65' }, javaOpts: '' });
+  const sharded = '-Doak.sharding.enabled=true -Doak.sharding.local.prefixes=00-55 '
+    + '-Doak.sharding.remote.routes=56-aa=http://127.0.0.1:8190;ab-ff=http://127.0.0.1:8290 -Doak.gc.backoff=0 -Xmx1g';
+  assert.deepEqual(migrateRecordedJavaOpts(sharded), {
+    env: { OAK_SHARDING_LOCAL_PREFIXES: '00-55', OAK_SHARDING_REMOTE_ROUTES: '56-aa=http://127.0.0.1:8190;ab-ff=http://127.0.0.1:8290' },
+    javaOpts: '-Doak.gc.backoff=0 -Xmx1g',
+  }, 'local prefixes turn sharding on; JVM and library options stay');
+  assert.deepEqual(migrateRecordedJavaOpts('-Doak.federation.enterpriseId=acme -Doak.gc.binary.grace.ms=60000').env,
+    { OAK_FEDERATION_ENTERPRISE_ID: 'acme', OAK_GC_BINARY_GRACE_MS: '60000' });
+  for (const kept of ['-Doak.sharding.enabled=true', '-Doak.cluster.session.timeout.minutes=2', '-Dvalidator.wallet.passphrase=x',
+    '-Dconsensus.peers=http://a', '-Dtls.enabled=true', '-Doak.consensus.ingressAuth']) {
+    assert.deepEqual(migrateRecordedJavaOpts(kept), { env: {}, javaOpts: kept }, `${kept} is left for the launcher to refuse`);
+  }
+  assert.deepEqual(migrateRecordedJavaOpts(undefined), { env: {}, javaOpts: '' });
 });
 
 test('the CLI writes the directory, and refuses before touching it', async () => {

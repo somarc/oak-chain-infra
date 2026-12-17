@@ -665,6 +665,45 @@ test('config restores the recorded JDK, ingress mode and blob directory for the 
   }
 });
 
+test('a launch record from before config files starts with its settings as variables and builds the workspace jar', async () => {
+  const root = await tempRuntime();
+  try {
+    await writeFile(path.join(root, 'pids/cluster-launch.env'), [
+      'OAK_CLUSTER_SIZE=3', 'OAK_BLOB_BACKEND=file', 'EXTRA_JAVA_OPTS=-Doak.consensus.ingressAuth=ml-dsa-65',
+      'OAK_CONSENSUS_JAR=/jars/oak-segment-consensus-24d4367b7b.jar', '',
+    ].join('\n'));
+    const config = await resolveConsoleConfig({ env: { HOME: '/home/op', CLUSTER_RUNTIME_ROOT: root }, repoRoot });
+    assert.equal(config.childEnv.EXTRA_JAVA_OPTS, undefined, 'no validator -D option reaches start-cluster.sh');
+    assert.equal(config.childEnv.OAK_CONSENSUS_INGRESS_AUTH, 'ml-dsa-65');
+    assert.equal(config.next.ingressAuth, 'ml-dsa-65');
+    assert.ok(config.warnings.some((warning) => /predates validator config files; starts pass OAK_CONSENSUS_INGRESS_AUTH/.test(warning)),
+      config.warnings.join('\n'));
+
+    const ctx = { busy: false, config, snapshot: snapshotFor(config, ['stopped', 'stopped', 'stopped']) };
+    assert.equal(handleKey(initialUiState(), 's', ctx).action.env, undefined, 'without a build the recorded jar runs');
+    const built = handleKey(handleKey(initialUiState(), 'b', ctx).state, 's', ctx);
+    assert.deepEqual(built.action.args, ['--cluster-size', '3', '--build']);
+    assert.deepEqual(built.action.env, { OAK_CONSENSUS_JAR: '' }, 'a build runs the workspace jar instead of the recorded one');
+    const screen = (ui) => renderConsole({ config, height: 32, snapshot: ctx.snapshot, ui, width: 160 }).join('\n');
+    assert.match(screen(initialUiState()), /jar oak-segment-consensus-24d4367b7b\.jar/);
+    assert.match(screen({ ...initialUiState(), build: true }), /workspace jar/);
+
+    await writeFile(path.join(root, 'pids/cluster-launch.env'),
+      'OAK_CLUSTER_SIZE=3\nOAK_CONSENSUS_INGRESS_AUTH=off\nEXTRA_JAVA_OPTS=-Doak.consensus.ingressAuth=ml-dsa-65 -Xmx1g\n');
+    const both = await resolveConsoleConfig({ env: { HOME: '/home/op', CLUSTER_RUNTIME_ROOT: root }, repoRoot });
+    assert.equal(both.childEnv.EXTRA_JAVA_OPTS, '-Xmx1g', 'the -D option goes even when the record names the variable');
+    assert.equal(both.childEnv.OAK_CONSENSUS_INGRESS_AUTH, 'off', 'and the recorded variable wins');
+
+    const exported = await resolveConsoleConfig({
+      env: { HOME: '/home/op', CLUSTER_RUNTIME_ROOT: root, OAK_CONSENSUS_JAR: '/jars/mine.jar' }, repoRoot,
+    });
+    const own = handleKey(handleKey(initialUiState(), 'b', { ...ctx, config: exported }).state, 's', { ...ctx, config: exported });
+    assert.equal(own.action.env, undefined, 'an exported jar is kept, so start-cluster.sh can refuse building over it');
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('probe reports each member\'s runtime and security with the console token', async () => {
   const root = await tempRuntime();
   try {
