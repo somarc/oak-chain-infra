@@ -61,7 +61,6 @@ def main():
             for port in ports:
                 base = f"{args.host}:{port}"
                 queue = fetch_json(f"{base}/v1/proposals/queue/stats")
-                pending = fetch_json(f"{base}/v1/proposals/pending/count")
                 consensus = fetch_json(f"{base}/v1/consensus/status")
 
                 row = {
@@ -69,7 +68,7 @@ def main():
                     "node": port,
                     "role": consensus.get("currentRole", ""),
                     "mempoolSize": queue.get("mempoolSize", ""),
-                    "pendingCount": pending.get("pendingCount", ""),
+                    "pendingCount": queue.get("pendingCount", ""),
                     "verifiedCount": queue.get("verifiedCount", ""),
                     "batchQueueSize": queue.get("batchQueueSize", ""),
                     "backpressurePendingCount": queue.get("backpressurePendingCount", ""),

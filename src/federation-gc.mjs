@@ -450,10 +450,11 @@ export async function runFederationGc(config, deps = {}) {
 
     const mounts = [];
     for (const member of A.members) {
-      const response = await call(`G0 health ${tag(member)}`, 'GET', `${member.url}/health`);
-      const mount = (response.json?.sharding?.remoteMounts ?? []).find((m) => String(m.enterpriseId ?? '').toLowerCase() === B.enterpriseId);
+      // Mount state is data.sharding of the health snapshot (token); /health carries no sharding.
+      const response = await call(`G0 ops-health ${tag(member)}`, 'GET', `${member.url}/v1/ops/snapshots/health`);
+      const mount = (response.json?.data?.sharding?.remoteMounts ?? []).find((m) => String(m.enterpriseId ?? '').toLowerCase() === B.enterpriseId);
       mounts.push({ activeEndpoint: mount?.activeEndpoint ?? null, available: mount?.available === true, member: tag(member), seq: response.seq, verified: mount?.verified === true });
-      const gcBlock = response.json?.gc;
+      const gcBlock = member.index === 0 ? (await call(`G0 health ${tag(member)}`, 'GET', `${member.url}/health`)).json?.gc : null;
       if (member.index === 0) assert('health-gc-block', { expected: '/health carries the gc block', kind: 'diagnostic', observed: gcBlock ? Object.keys(gcBlock) : null, ok: Boolean(gcBlock?.segment) });
     }
     assert('a-mounts-b-ready', { expected: 'every A member mounts enterprise B verified and available', observed: mounts, ok: mounts.every((m) => m.verified && m.available) });

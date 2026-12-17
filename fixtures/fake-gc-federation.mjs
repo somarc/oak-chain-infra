@@ -10,7 +10,7 @@
 // Lives outside test/ so `node --test` does not run it as a test file.
 import { createHash } from 'node:crypto';
 
-import { A_ID, B_ID, listen } from './fake-federation.mjs';
+import { A_ID, B_ID, PUBLIC_ROUTES, listen } from './fake-federation.mjs';
 import { namespaceRoot } from '../src/federation-session.mjs';
 import { testKey } from '../src/tx.mjs';
 
@@ -24,7 +24,7 @@ const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 //   staleReads       A mount reads answering 503 mount_stale once the first run finished (default 0)
 //   missingRead      one A read of a control message answers 404 after the first delete
 //   read500          one A mount read answers 500 after the deletes
-export async function startGcFederation({ faults = {} }) {
+export async function startGcFederation({ faults = {}, token = '' }) {
   const nsA1 = testKey(1).address;
   const nsB1 = testKey(3).address;
   const clusters = [
@@ -130,6 +130,7 @@ export async function startGcFederation({ faults = {} }) {
         const url = new URL(request.url, 'http://x');
         const p = url.pathname;
         const isLeader = i === 0;
+        if (token && !PUBLIC_ROUTES.has(p) && request.headers.authorization !== token) return json(response, 401, { error: 'unauthorized' });
         if (p === '/health/local') return json(response, 200, { ok: true });
         if (p === '/v1/consensus/status') return json(response, 200, { currentRole: isLeader ? 'LEADER' : 'FOLLOWER' });
         if (p === '/v1/gc/status') {
@@ -139,9 +140,10 @@ export async function startGcFederation({ faults = {} }) {
         if (p === '/v1/federation') {
           return json(response, 200, { charterDigest: `0x${cluster.label}`, clusterId: `0x${cluster.label}c`, directory: directory(), directoryDigest: '0xd1', gc: { readerWindowMs: Math.min(gc.tail, gc.full) }, status: { directoryEpoch: 2 } });
         }
-        if (p === '/health') {
+        if (p === '/health') return json(response, 200, { gc: gcBody(gc) });
+        if (p === '/v1/ops/snapshots/health') {
           const other = cluster === clusterA ? clusterB : clusterA;
-          return json(response, 200, { gc: gcBody(gc), sharding: { mountSource: 'directory', remoteMounts: [{ activeEndpoint: other.members[0].url, available: true, enterpriseId: other.enterpriseId, namespaces: other.namespaces, verified: true }] } });
+          return json(response, 200, { contractVersion: 'ops.v1', data: { sharding: { mountSource: 'directory', remoteMounts: [{ activeEndpoint: other.members[0].url, available: true, enterpriseId: other.enterpriseId, namespaces: other.namespaces, verified: true }] } }, degraded: false, degradedReason: null });
         }
         if (p.startsWith('/v1/ops/operations/')) {
           if (!isLeader) return json(response, 404, {});

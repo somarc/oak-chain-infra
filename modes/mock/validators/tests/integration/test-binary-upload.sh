@@ -74,7 +74,8 @@ check_validator() {
     echo -e "${GREEN}✅ Validator online${NC}"
     
     HEALTH_JSON=$(oak_vcurl -s "$VALIDATOR_URL/health")
-    LOCAL_PREFIXES=$(echo "$HEALTH_JSON" | jq -r '.sharding.localPrefixes // empty' 2>/dev/null || true)
+    # Sharding is on the health snapshot (token via oak_vcurl), not on /health.
+    LOCAL_PREFIXES=$(oak_vcurl -s "$VALIDATOR_URL/v1/ops/snapshots/health" | jq -r '.data.sharding.localPrefixes // empty' 2>/dev/null || true)
 
     if [ -z "$TEST_WALLET" ]; then
         if [ -n "$LOCAL_PREFIXES" ] && [ "$LOCAL_PREFIXES" != "none" ]; then

@@ -1,7 +1,7 @@
 # Validator API token of the local clusters (sourced; bash 3.2).
 #
 # A validator with a token (OAK_VALIDATOR_AUTH_TOKEN) answers 401 unless the Authorization header carries it, on every
-# route but /health, /health/{local,deep,cluster} and /v1/ops/snapshots/{health,runtime,storage}; validators send it
+# route but GET /health and GET /health/local (the /v1/ops/snapshots/* routes need it too); validators send it
 # to each other, and the OPS proxy gets it as OPS_UPSTREAM_AUTH_TOKEN. All clusters
 # this user runs on this host share one token, kept in OAK_VALIDATOR_AUTH_TOKEN_FILE (default
 # ~/.config/oak-chain/validator-auth-token, mode 0600) and created by the first launch, so scripts that talk to

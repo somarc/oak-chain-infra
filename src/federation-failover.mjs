@@ -127,7 +127,8 @@ export async function runFederationFailover(config, deps = {}) {
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const facts = { readOutcomes: null, start: null, stop: null, timings: {}, victim: null };
   const message = (what) => `[fed failover ${s.nonce}] ${what}`;
-  const mountOf = (health) => (health?.sharding?.remoteMounts ?? []).find((m) => String(m.enterpriseId ?? '').toLowerCase() === A.enterpriseId);
+  // Mount state is data.sharding of GET /v1/ops/snapshots/health (token); /health carries no sharding.
+  const mountOf = (snapshot) => (snapshot?.data?.sharding?.remoteMounts ?? []).find((m) => String(m.enterpriseId ?? '').toLowerCase() === A.enterpriseId);
   // B reads of A content known committed (the baseline) while the victim stops and until every B
   // mount has failed over: each must be the content or a 503 (classifyRead); every outcome is counted.
   const counts = { content: 0, missing: 0, other: 0, unavailable: 0 };
@@ -180,7 +181,7 @@ export async function runFederationFailover(config, deps = {}) {
     const leaderBefore = await leaderOf(A);
     const observations = [];
     for (const member of B.members) {
-      const response = await call(`F0 health b${member.index}`, 'GET', `${member.url}/health`);
+      const response = await call(`F0 ops-health b${member.index}`, 'GET', `${member.url}/v1/ops/snapshots/health`);
       const mount = mountOf(response.json);
       observations.push({ activeEndpoint: mount?.activeEndpoint ?? null, available: mount?.available === true, reader: member.url, seq: response.seq, verified: mount?.verified === true });
     }
@@ -269,7 +270,7 @@ export async function runFederationFailover(config, deps = {}) {
         for (const member of B.members) await readB(member, [m1.message]);
         for (const member of B.members) {
           if (failedOverAt[member.url]) continue;
-          const response = await call(`F3 b${member.index} health`, 'GET', `${member.url}/health`);
+          const response = await call(`F3 b${member.index} ops-health`, 'GET', `${member.url}/v1/ops/snapshots/health`);
           const mount = mountOf(response.json);
           const active = normalizeEndpoint(mount?.activeEndpoint);
           const activeState = (mount?.endpoints ?? []).find((e) => normalizeEndpoint(e.url) === active);
@@ -355,7 +356,7 @@ export async function runFederationFailover(config, deps = {}) {
     const healed = await waitFor('B mounts after recovery', async () => {
       const rows = [];
       for (const member of B.members) {
-        const response = await call(`F4 b${member.index} health`, 'GET', `${member.url}/health`);
+        const response = await call(`F4 b${member.index} ops-health`, 'GET', `${member.url}/v1/ops/snapshots/health`);
         const mount = mountOf(response.json);
         rows.push({ activeEndpoint: mount?.activeEndpoint ?? null, available: mount?.available === true, member: member.url, verified: mount?.verified === true });
       }

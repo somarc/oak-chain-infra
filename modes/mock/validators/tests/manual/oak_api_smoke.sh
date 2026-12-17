@@ -5,20 +5,19 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lifecycle/lib/valida
 oak_auth_load
 
 BASES=("http://localhost:8090" "http://localhost:8092" "http://localhost:8094")
+# Validator API step B: /health carries latestHead (was /v1/head); /v1/ops/snapshots/health replaces /health/cluster,
+# runtime + storage replace /health/deep; /v1/consensus/status replaces /v1/aeron/raft-metrics; cluster-state carries
+# role and leadershipHistory (were node-status, leadership-history); /v1/ops/snapshots/replication replaces
+# replication-lag; queue/stats pendingCount replaces /v1/proposals/pending/count. /v1/wallets/stats has no replacement.
 PATHS=(
   "/health"
-  "/health/cluster"
-  "/health/deep"
+  "/v1/ops/snapshots/health"
   "/v1/consensus/status"
-  "/v1/head"
-  "/v1/proposals/pending/count"
+  "/v1/proposals/queue/stats"
   "/v1/peers"
   "/v1/blockchain/config"
   "/v1/aeron/cluster-state"
-  "/v1/aeron/raft-metrics"
-  "/v1/aeron/node-status"
-  "/v1/aeron/leadership-history"
-  "/v1/aeron/replication-lag"
+  "/v1/ops/snapshots/replication"
   "/v1/events/recent"
   "/v1/events/stats"
   "/v1/ops/snapshots/runtime"
@@ -27,7 +26,6 @@ PATHS=(
   "/journal.log"
   "/api/explore?path=/"
   "/v1/ops/snapshots/storage"
-  "/v1/wallets/stats"
   "/v1/wallets/content?wallet=0x0000000000000000000000000000000000000000"
 )
 

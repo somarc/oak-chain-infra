@@ -5,7 +5,8 @@
 # Kept apart from _cluster_test_lib.sh: that library is single-cluster (it derives PORTS from
 # the environment, sources the root guard and defines fetch_json/submit_write with signatures
 # that differ from the ones here). The sharding_* gates take explicit ports and only
-# read GET /health; the JSON checks live in sharding_health.py.
+# read data.sharding from GET /v1/ops/snapshots/health (token, sent by oak_vcurl; /health no
+# longer carries sharding); the JSON checks live in sharding_health.py.
 #
 #   sharding_assert_cluster_members NAME PREFIXES MOUNT_COUNT PORT...
 #       every member is sharded (enabled, local prefixes, remote mount count, separated
@@ -27,7 +28,7 @@ SHARDING_HEALTH_POLL_SECONDS="${SHARDING_HEALTH_POLL_SECONDS:-1}"
 sharding_health_check() {
   local port="$1"
   shift
-  { oak_vcurl -s --max-time 5 "${SHARDING_HEALTH_HOST}:${port}/health" 2>/dev/null || true; } \
+  { oak_vcurl -s --max-time 5 "${SHARDING_HEALTH_HOST}:${port}/v1/ops/snapshots/health" 2>/dev/null || true; } \
     | python3 "$SHARDING_HEALTH_PY" "$@"
 }
 

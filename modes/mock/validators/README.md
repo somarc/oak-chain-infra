@@ -239,8 +239,8 @@ base64 `binaryData`) and read back through `GET /v1/binary/download-url/{blobId}
 ## Validator API token
 
 Every local cluster runs with a validator API token (`OAK_VALIDATOR_AUTH_TOKEN`). A validator with a token
-answers 401 unless the `Authorization` header carries it, on every route but `/health`,
-`/health/{local,deep,cluster}` and `/v1/ops/snapshots/{health,runtime,storage}`; validators send it to each
+answers 401 unless the `Authorization` header carries it, on every route but `GET /health` and
+`GET /health/local` (`/v1/ops/snapshots/{health,runtime,storage}` need it too); validators send it to each
 other.
 
 - The first launch creates `~/.config/oak-chain/validator-auth-token` (mode 0600, 32 random bytes as hex);

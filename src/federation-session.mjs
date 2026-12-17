@@ -5,7 +5,7 @@
 //     manifest.json        provenance: git SHAs and dirty state, jar path + sha256, java -version,
 //                          ports, PIDs with exact command lines, launch records, log offsets
 //     requests.ndjson      every request/response (status, headers incl. Location, body)
-//     snapshots/<phase>/   GET /v1/federation and /health of the members per phase
+//     snapshots/<phase>/   GET /v1/federation, /health and /v1/ops/snapshots/health (sharding) of the members per phase
 //     log-scan.json        ERROR lines appended to the validator logs during the run
 //     assertions.tsv       phase | assertionId | kind | expected | observed | status | evidence | note
 //     summary.json, report.md
@@ -346,7 +346,7 @@ export function createFederationSession(config, {
     const target = path.join(dir, 'snapshots', name);
     mkdirSync(target, { recursive: true });
     for (const member of allMembers) {
-      for (const [kind, route] of [['federation', '/v1/federation'], ['health', '/health']]) {
+      for (const [kind, route] of [['federation', '/v1/federation'], ['health', '/health'], ['ops-health', '/v1/ops/snapshots/health']]) {
         const response = await s.call(`snapshot ${name} ${label(member)} ${kind}`, 'GET', `${member.url}${route}`, { tolerate: tolerate || tolerateMember(member) });
         writeFileSync(path.join(target, `${label(member)}-${kind}.json`),
           `${JSON.stringify({ body: response.json ?? response.text, seq: response.seq, status: response.status, url: response.url }, null, 2)}\n`);

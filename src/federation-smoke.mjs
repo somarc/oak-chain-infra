@@ -8,7 +8,7 @@
 //     manifest.json        provenance: git SHAs and dirty state, jar path + sha256, java -version,
 //                          ports, PIDs with exact command lines, launch records, log offsets
 //     requests.ndjson      every request/response (status, headers incl. Location, body)
-//     snapshots/<phase>/   GET /v1/federation and /health of all six members per phase
+//     snapshots/<phase>/   GET /v1/federation, /health and /v1/ops/snapshots/health (sharding) of all six members per phase
 //     directory-epoch-N.json  each directory file this run wrote
 //     log-scan.json        ERROR lines appended to the validator logs during the run
 //     assertions.tsv       phase | assertionId | kind | expected | observed | status | evidence | note
@@ -278,8 +278,9 @@ export async function runFederationSmoke(config, deps = {}) {
       const rows = [];
       for (const member of allMembers) {
         const other = member.cluster === A ? B : A;
-        const response = await call(`P4 health ${member.cluster.label}${member.index}`, 'GET', `${member.url}/health`);
-        const sharding = response.json?.sharding ?? {};
+        // Mount state is data.sharding of the health snapshot (token); /health carries no sharding.
+        const response = await call(`P4 ops-health ${member.cluster.label}${member.index}`, 'GET', `${member.url}/v1/ops/snapshots/health`);
+        const sharding = response.json?.data?.sharding ?? {};
         const mount = (sharding.remoteMounts ?? []).find((m) => String(m.enterpriseId ?? '').toLowerCase() === other.enterpriseId);
         rows.push({ available: mount?.available === true, member, mount, mountSource: sharding.mountSource, seq: response.seq, verified: mount?.verified === true });
       }
@@ -323,12 +324,12 @@ export async function runFederationSmoke(config, deps = {}) {
     const mounts2 = await waitFor(`mounts at epoch ${e2}`, async () => {
       const epochs = [];
       for (const member of allMembers) {
-        const response = await call(`P5 health ${member.cluster.label}${member.index}`, 'GET', `${member.url}/health`);
-        epochs.push(Number(response.json?.sharding?.directoryEpoch));
+        const response = await call(`P5 ops-health ${member.cluster.label}${member.index}`, 'GET', `${member.url}/v1/ops/snapshots/health`);
+        epochs.push(Number(response.json?.data?.sharding?.directoryEpoch));
       }
       return { done: epochs.every((epoch) => epoch === e2), epochs };
     });
-    assert('mounts-follow-epoch', { evidence: p5, expected: `/health sharding.directoryEpoch=${e2} on all 6`, kind: 'diagnostic', observed: mounts2.epochs, ok: mounts2.ok });
+    assert('mounts-follow-epoch', { evidence: p5, expected: `/v1/ops/snapshots/health data.sharding.directoryEpoch=${e2} on all 6`, kind: 'diagnostic', observed: mounts2.epochs, ok: mounts2.ok });
 
     // ── P6 end state ──────────────────────────────────────────────────────────────────────────
     s.phase = 'P6';

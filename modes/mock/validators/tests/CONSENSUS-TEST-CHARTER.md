@@ -235,7 +235,7 @@ After rollout of the source fixes drafted with this charter:
 - topology introspection reports node IDs `0/1/2`, self URL configured, and two peers per node;
 - rate-limit source (`/v1/config`: `default`, `file`, `env`, `secret`) distinguishes defaults from configured values and matches actual startup enforcement;
 - segment byte gauge equals top-level `data*.tar` logical bytes, not Aeron sparse files or allocated disk;
-- `/v1/head.committedHead` is JSON null when no committed head exists.
+- `/health.latestHead` (replaced the removed `/v1/head`) is absent, never an empty or placeholder string, when no head exists.
 
 ### Phase 1 — bounded functional correctness
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks on the `sharding` object of one validator's GET /health, read from stdin.
+"""Checks on the `data.sharding` object of one validator's GET /v1/ops/snapshots/health
+(token required), read from stdin. GET /health no longer carries sharding.
 
 Used by _sharding_health_lib.sh for the multi-cluster smokes.
 
@@ -16,18 +17,20 @@ import json
 import re
 import sys
 
-REQUIRES = ("/health has no sharding.{field}: this smoke requires oak-segment-consensus with "
+REQUIRES = ("/v1/ops/snapshots/health has no data.sharding.{field}: this smoke requires oak-segment-consensus with "
             "per-mount health (fix/cluster-of-clusters-phase0)")
 
 
 def sharding_of(raw):
     try:
-        health = json.loads(raw)
+        snapshot = json.loads(raw)
     except ValueError:
-        return None, "no /health JSON (validator down or not answering)"
-    sharding = health.get("sharding") if isinstance(health, dict) else None
+        return None, "no /v1/ops/snapshots/health JSON (validator down or not answering)"
+    data = snapshot.get("data") if isinstance(snapshot, dict) else None
+    sharding = data.get("sharding") if isinstance(data, dict) else None
     if not isinstance(sharding, dict):
-        return None, "/health has no sharding object"
+        return None, ("/v1/ops/snapshots/health has no data.sharding object "
+                      "(a 401 means the validator token was not sent)")
     return sharding, None
 
 
