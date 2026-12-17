@@ -369,9 +369,24 @@ export function createFederationSession(config, {
     return found.leaders[0];
   };
 
+  // Every mode refuses a write or delete from an unregistered wallet, and only the member that
+  // received a registration keeps it, so the signer is registered on every member of the cluster it
+  // writes to (a member that was down is tried again on the next submission).
+  const registered = new Set();
+  s.register = async (cluster, wallet) => {
+    for (const m of cluster.members) {
+      const key = `${wallet}@${m.url}`;
+      if (registered.has(key)) continue;
+      const response = await s.call(`register ${wallet.slice(0, 10)} on ${m.url}`, 'POST', `${m.url}/v1/register-client`,
+        { form: { walletAddress: wallet }, tolerate: true });
+      if (response.status >= 200 && response.status < 300) registered.add(key);
+    }
+  };
+
   // POST a signed write or delete. Follows a leader redirect within the same cluster (never a
   // wrong_cluster redirect); retries no_quorum like the 3x2 smokes unless retryNoQuorum is false.
   s.submit = async (submitLabel, cluster, member, form, route = '/v1/propose-write', { files = null, follow = true, retryNoQuorum = true } = {}) => {
+    if (form?.walletAddress) await s.register(cluster, form.walletAddress);
     let target = `${member.url}${route}`;
     let response;
     for (let attempt = 0; attempt < 6; attempt += 1) {

@@ -142,6 +142,7 @@ submit_proposal() {
     PROPOSAL_ID="$(oak_tx_form_field "$form" proposalId)"
     TX_HASH="$(oak_tx_form_field "$form" ethereumTxHash)"
     oak_tx_form_to_multipart_args "$form"
+    oak_register_wallet "$TEST_WALLET" "$VALIDATOR_URL" || true
 
     echo -e "${YELLOW}   Submitting to validator (multipart form data)...${NC}"
 

@@ -25,7 +25,8 @@ function json(body, status = 200, headers = {}) {
 function fakeCluster({ deleteAs = 'remove', leaderPort = 8094, store = (form) => Object.fromEntries(form), timestamps = () => 1 } = {}) {
   const ports = [8090, 8092, 8094];
   const content = new Map();
-  const registered = new Set();
+  const registered = new Set(); // `${port} ${wallet}`: a registration stays on the member that received it
+  const isRegistered = (port, form) => registered.has(`${port} ${form.get('walletAddress').toLowerCase()}`);
   let pages = 0;
   const operations = new Map();
   const seen = [];
@@ -41,6 +42,7 @@ function fakeCluster({ deleteAs = 'remove', leaderPort = 8094, store = (form) =>
     if (target.pathname === '/v1/propose-write') {
       if (!isLeader) return new Response(null, { headers: { location: `http://localhost:${leaderPort}/v1/propose-write` }, status: 307 });
       const form = new URLSearchParams(String(init.body));
+      if (!isRegistered(port, form)) return json({ error: 'Wallet not registered' }, 403);
       const proposalId = form.get('proposalId');
       pages += 1;
       const storagePath = `/oak-chain/test/${form.get('organization')}/content/page-${pages}`;
@@ -51,13 +53,13 @@ function fakeCluster({ deleteAs = 'remove', leaderPort = 8094, store = (form) =>
     }
     if (target.pathname === '/v1/register-client') {
       const form = new URLSearchParams(String(init.body));
-      registered.add(form.get('walletAddress').toLowerCase());
+      registered.add(`${port} ${form.get('walletAddress').toLowerCase()}`);
       return json({ clientId: form.get('clientId'), status: 'registered' });
     }
     if (target.pathname === '/v1/propose-delete') {
       if (!isLeader) return new Response(null, { headers: { location: `http://localhost:${leaderPort}/v1/propose-delete` }, status: 307 });
       const form = new URLSearchParams(String(init.body));
-      if (!registered.has(form.get('walletAddress').toLowerCase())) return json({ error: 'Wallet not registered' }, 403);
+      if (!isRegistered(port, form)) return json({ error: 'Wallet not registered' }, 403);
       const contentPath = form.get('contentPath');
       if (deleteAs === 'write') content.set(contentPath, { ...content.get(contentPath), message: '' });
       else content.delete(contentPath);
@@ -159,6 +161,7 @@ test('risk classes: writes need explicit approval, the legacy root needs a secon
 test('http client follows 307 keeping method and body, and reports transport failure as status 0', async () => {
   const cluster = fakeCluster();
   const http = createHttp({ fetchImpl: cluster.fetchImpl });
+  await http.request('http://127.0.0.1:8094/v1/register-client', { form: { walletAddress: '0xAA' }, method: 'POST' });
   const response = await http.request('http://127.0.0.1:8090/v1/propose-write', {
     form: { message: 'm', organization: 'Org', proposalId: '0xab', walletAddress: '0xAA' }, method: 'POST',
   });
@@ -210,9 +213,14 @@ test('F1-01 passes end to end against a faithful, deterministic cluster', async 
   const { formatted, ledger, manifest, result } = await runOneWrite(fakeCluster({ store: storeProperties }));
   assert.equal(result.summary.status, STATUS.PASS, formatted);
   assert.equal(result.summary.required.total, 10);
-  assert.equal(ledger.length, 2);
-  assert.ok(ledger.every((row) => row.leaderAtSubmit === 'http://127.0.0.1:8094' && row.httpStatus === 202));
-  assert.ok(ledger.every((row) => recoverSigner(row.message, row.signature) === row.wallet), 'every harness write is signed by its wallet');
+  const writes = ledger.filter((row) => row.kind === 'write');
+  assert.equal(writes.length, 2);
+  assert.ok(writes.every((row) => row.leaderAtSubmit === 'http://127.0.0.1:8094' && row.httpStatus === 202));
+  assert.ok(writes.every((row) => recoverSigner(row.message, row.signature) === row.wallet), 'every harness write is signed by its wallet');
+  const registrations = ledger.filter((row) => row.kind === 'register');
+  assert.deepEqual(registrations.map((row) => row.url).sort(), ['http://127.0.0.1:8090', 'http://127.0.0.1:8092', 'http://127.0.0.1:8094'],
+    'the signer is registered once on every member (registration is member-local)');
+  assert.ok(registrations.every((row) => row.httpStatus === 200 && row.wallet === writes[0].wallet));
   assert.deepEqual(manifest.approvals, ['class B']);
   assert.equal(manifest.target.isLegacyRoot, false);
   assert.ok(manifest.provenance.repos.oakChainInfra.head, 'records the infra HEAD');

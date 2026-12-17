@@ -112,3 +112,24 @@ oak_tx_form_to_multipart_args() {
     OAK_TX_MULTIPART_ARGS+=(--form-string "${pair%%=*}=${value}")
   done
 }
+
+# Registers a wallet as a client on each validator URL given (POST /v1/register-client, unsigned; the
+# clientId defaults to the wallet). Every mode refuses a write or delete from an unregistered wallet,
+# and a registration is kept only by the validator that received it, so register on every member a
+# write may reach, including a later leader. Re-registering is a heartbeat. Returns 1 if any
+# validator refused or could not be reached; callers that tolerate a stopped member ignore it.
+oak_register_wallet() {
+  local wallet="$1" url code status=0
+  shift
+  local curl_cmd=curl
+  if declare -F oak_vcurl >/dev/null; then curl_cmd=oak_vcurl; fi
+  for url in "$@"; do
+    code="$("$curl_cmd" -s -o /dev/null -w '%{http_code}' --max-time 5 -X POST "${url}/v1/register-client" \
+      -H "Content-Type: application/x-www-form-urlencoded" --data-urlencode "walletAddress=${wallet}" || true)"
+    case "$code" in
+      2??) ;;
+      *) echo "WARN: registering ${wallet} at ${url} answered HTTP ${code:-000}" >&2; status=1 ;;
+    esac
+  done
+  return "$status"
+}

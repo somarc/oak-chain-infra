@@ -169,6 +169,7 @@ submit_write() {
     echo "❌ could not build a signed write for wallet ${wallet}" >&2
     exit 1
   }
+  oak_register_wallet "$wallet" "$base_url" || true
 
   while :; do
     REQUEST_STATUS="$(oak_vcurl -s -D "$header_file" -o "$body_file" -w "%{http_code}" \

@@ -17,7 +17,7 @@ const walletsFile = path.join(repoRoot, 'modes/mock/lib/test-wallets.tsv');
 
 // Leader that accepts only conformant writes/deletes (form or multipart); a follower port answers 307.
 async function startValidatingLeader() {
-  const seen = { accepted: [], rejected: [] };
+  const seen = { accepted: [], registered: [], rejected: [] };
   const servers = [];
   let leader;
   const listen = (handler) => new Promise((resolve) => {
@@ -45,7 +45,10 @@ async function startValidatingLeader() {
     request.on('end', async () => {
       const reply = (code, body) => response.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       if (request.url === '/v1/consensus/status') return reply(200, { currentLeader: leader });
-      if (request.url === '/v1/register-client') return reply(200, { registered: true });
+      if (request.url === '/v1/register-client') {
+        seen.registered.push(new URLSearchParams(Buffer.concat(chunks).toString()).get('walletAddress'));
+        return reply(200, { registered: true });
+      }
       const op = { '/v1/propose-write': 'write', '/v1/propose-delete': 'delete' }[request.url];
       if (!op) return reply(404, {});
       const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': request.headers['content-type'] ?? '' } }).formData();
@@ -86,7 +89,11 @@ test('test-wallets.tsv lists test keys we hold (client N = --index N, prefix HH 
 test('shell builders send only conformant transactions (cluster lib, suite-lib, load engine)', async () => {
   const fixture = await startValidatingLeader();
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'oak-tx-shell-'));
-  const env = { ...process.env, CLUSTER_RUNTIME_ROOT: tempDir, LOG_DIR: tempDir, LEADER: fixture.leader, FOLLOWER: fixture.follower };
+  // The cluster lib's members are the fixture leader alone, never a local cluster on the default ports.
+  const env = {
+    ...process.env, CLUSTER_RUNTIME_ROOT: tempDir, LOG_DIR: tempDir, LEADER: fixture.leader, FOLLOWER: fixture.follower,
+    HOST: 'http://127.0.0.1', OAK_CLUSTER_SIZE: '1', OAK_VALIDATOR_HTTP_BASE_PORT: new URL(fixture.leader).port,
+  };
   try {
     // Cluster test lib: submit_write / submit_delete keep their output formats.
     const { stdout: lib } = await execFileAsync('bash', ['-c', `
@@ -101,6 +108,8 @@ test('shell builders send only conformant transactions (cluster lib, suite-lib, 
     assert.match(del, /^202\|0x[0-9a-f]{64}\|/);
     assert.match(unheld, /^000\|\|\|\{"error":"could not build a signed write/);
     assert.equal(unheldStatus, 'unheld rc=1');
+    const signer = fixture.seen.accepted[0].wallet;
+    assert.deepEqual(fixture.seen.registered, [signer, signer], 'the write and the delete each register the wallet on every member first');
 
     // Load-test suite-lib: delete proposals (direct and through a follower's 307).
     const { stdout: suite } = await execFileAsync('bash', ['-c', `
@@ -134,5 +143,18 @@ test('shell builders send only conformant transactions (cluster lib, suite-lib, 
   } finally {
     await fixture.close();
     await rm(tempDir, { force: true, recursive: true });
+  }
+});
+
+test('oak_register_wallet registers on every URL given and reports one that did not answer', async () => {
+  const fixture = await startValidatingLeader();
+  try {
+    const wallet = testKey(1).address;
+    const run = execFileAsync('bash', ['-c', `source modes/mock/lib/oak-tx.sh; oak_register_wallet ${wallet} "$LEADER" http://127.0.0.1:9`],
+      { cwd: repoRoot, env: { ...process.env, LEADER: fixture.leader } });
+    await assert.rejects(run, (error) => error.code === 1 && /registering 0x[0-9a-f]{40} at http:\/\/127\.0\.0\.1:9 answered HTTP 000/.test(error.stderr));
+    assert.deepEqual(fixture.seen.registered, [wallet]);
+  } finally {
+    await fixture.close();
   }
 });
