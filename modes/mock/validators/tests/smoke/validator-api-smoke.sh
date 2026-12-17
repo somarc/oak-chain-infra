@@ -113,69 +113,30 @@ check_aeron_cluster_state() {
     fail_check "cluster-state HTTP ${code}: $(echo "$json" | head -c 200)"
     return 0
   fi
+  # role replaces the removed /v1/aeron/node-status; leadershipHistory the removed /v1/aeron/leadership-history.
   require_field "$json" "role" "cluster-state"
   require_field "$json" "currentLeader" "cluster-state"
   require_field "$json" "memberCount" "cluster-state"
+  require_field "$json" "leadershipHistory" "cluster-state"
 }
 
-check_aeron_raft_metrics() {
+# GET /v1/ops/snapshots/replication (token) replaces the removed /v1/aeron/replication-lag; same fields under data.
+check_replication_snapshot() {
   local base=$1
   local resp
-  resp=$(fetch "${base}/v1/aeron/raft-metrics")
+  resp=$(fetch "${base}/v1/ops/snapshots/replication")
   local code="${resp%%::*}"
   local json="${resp#*::}"
   if [ "$code" != "200" ]; then
-    fail_check "raft-metrics HTTP ${code}: $(echo "$json" | head -c 200)"
+    fail_check "replication-snapshot HTTP ${code}: $(echo "$json" | head -c 200)"
     return 0
   fi
-  require_field "$json" "replicationMetrics" "raft-metrics"
-  require_field "$json" "commitMetrics" "raft-metrics"
-  require_field "$json" "electionMetrics" "raft-metrics"
-}
-
-check_aeron_leadership_history() {
-  local base=$1
-  local resp
-  resp=$(fetch "${base}/v1/aeron/leadership-history")
-  local code="${resp%%::*}"
-  local json="${resp#*::}"
-  if [ "$code" != "200" ]; then
-    fail_check "leadership-history HTTP ${code}: $(echo "$json" | head -c 200)"
-    return 0
-  fi
-  require_field "$json" "history" "leadership-history"
-}
-
-check_aeron_node_status() {
-  local base=$1
-  local resp
-  resp=$(fetch "${base}/v1/aeron/node-status")
-  local code="${resp%%::*}"
-  local json="${resp#*::}"
-  if [ "$code" != "200" ]; then
-    fail_check "node-status HTTP ${code}: $(echo "$json" | head -c 200)"
-    return 0
-  fi
-  require_field "$json" "role" "node-status"
-  require_field "$json" "nodeId" "node-status"
-}
-
-check_aeron_replication_lag() {
-  local base=$1
-  local resp
-  resp=$(fetch "${base}/v1/aeron/replication-lag")
-  local code="${resp%%::*}"
-  local json="${resp#*::}"
-  if [ "$code" != "200" ]; then
-    fail_check "replication-lag HTTP ${code}: $(echo "$json" | head -c 200)"
-    return 0
-  fi
-  local lag
-  lag=$(extract_field "$json" "replicationLag")
-  if [ "$lag" = "-1" ]; then
-    log "⚠️  replication-lag: leader_log_position_unknown"
+  local measured
+  measured=$(extract_field "$json" "data.measurementAvailable")
+  if [ "$measured" = "False" ]; then
+    log "⚠️  replication-snapshot: $(extract_field "$json" "data.reason")"
   else
-    require_field "$json" "replicationLag" "replication-lag"
+    require_field "$json" "data.replicationLag" "replication-snapshot"
   fi
 }
 
@@ -189,9 +150,12 @@ check_consensus_status() {
     fail_check "consensus-status HTTP ${code}: $(echo "$json" | head -c 200)"
     return 0
   fi
+  # currentTerm and isLeader replace the removed /v1/aeron/raft-metrics.
   require_field "$json" "currentRole" "consensus-status"
   require_field "$json" "currentLeader" "consensus-status"
   require_field "$json" "reachableValidators" "consensus-status"
+  require_field "$json" "currentTerm" "consensus-status"
+  require_field "$json" "isLeader" "consensus-status"
 }
 
 check_blockchain_config() {
@@ -209,19 +173,6 @@ check_blockchain_config() {
   require_field "$json" "chainId" "blockchain-config"
 }
 
-check_proposals_pending() {
-  local base=$1
-  local resp
-  resp=$(fetch "${base}/v1/proposals/pending/count")
-  local code="${resp%%::*}"
-  local json="${resp#*::}"
-  if [ "$code" != "200" ]; then
-    fail_check "proposals-pending HTTP ${code}: $(echo "$json" | head -c 200)"
-    return 0
-  fi
-  require_field "$json" "pendingCount" "proposals-pending"
-}
-
 check_queue_stats() {
   local base=$1
   local resp
@@ -235,6 +186,8 @@ check_queue_stats() {
   require_field "$json" "mempoolSize" "queue-stats"
   require_field "$json" "verifiedCount" "queue-stats"
   require_field "$json" "batchQueueSize" "queue-stats"
+  # pendingCount replaces the removed /v1/proposals/pending/count.
+  require_field "$json" "pendingCount" "queue-stats"
 }
 
 check_health() {
@@ -262,11 +215,7 @@ for port in "${NODES[@]}"; do
   check_blockchain_config "$base" || true
   check_consensus_status "$base" || true
   check_aeron_cluster_state "$base" || true
-  check_aeron_raft_metrics "$base" || true
-  check_aeron_leadership_history "$base" || true
-  check_aeron_node_status "$base" || true
-  check_aeron_replication_lag "$base" || true
-  check_proposals_pending "$base" || true
+  check_replication_snapshot "$base" || true
   check_queue_stats "$base" || true
   log "--- Done ${base} ---"
   echo "" | tee -a "$LOG_FILE"

@@ -43,7 +43,7 @@ test('the smoke passes against a conformant federation and seals a complete evid
   assert.equal(redirect.location, `${config.clusters[1].members[0] && `http://127.0.0.1:${config.clusters[1].members[0].port}`}/v1/propose-write`);
   assert.equal(redirect.request.walletAddress, manifest.wallets.nsB1.address);
   for (const phase of ['P1-charter', 'P2-directory-1', 'P3-writes', 'P4-reads', 'P5-directory-2', 'P6-end']) {
-    assert.equal(readdirSync(path.join(evidence, 'snapshots', phase)).length, 12, `${phase}: federation + health of 6 members`);
+    assert.equal(readdirSync(path.join(evidence, 'snapshots', phase)).length, 18, `${phase}: federation + health + ops-health of 6 members`);
   }
   assert.ok(existsSync(path.join(evidence, 'directory-epoch-1.json')) && existsSync(path.join(evidence, 'directory-epoch-2.json')));
   assert.equal(statSync(path.join(evidence, 'assertions.tsv')).mode & 0o222, 0, 'evidence files are read-only');

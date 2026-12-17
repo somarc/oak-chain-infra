@@ -47,7 +47,13 @@ async function readForm(request) {
 //   missingDuringOutage  B reads answer 200 with empty content (instead of 503) while unavailable
 //   electionRequests     consensus-status probes before a cluster replaces a leader that went down
 //   staleAfterRestart    a restarted member reports another directory digest
-export async function startFederation({ directoryFile, faults = {} }) {
+// Like the validator, a fake started with a token answers 401 on every route but GET /health and /health/local
+// without it, and carries sharding only on GET /v1/ops/snapshots/health (data.sharding), not on /health; federation
+// status is on GET /v1/federation only.
+export const FAKE_TOKEN = 'fake-federation-token';
+export const PUBLIC_ROUTES = new Set(['/health', '/health/local']);
+
+export async function startFederation({ directoryFile, faults = {}, token = '' }) {
   const clusters = [
     { enterpriseId: A_ID, label: 'a', leader: faults.leaderA ?? 1, members: [] },
     { enterpriseId: B_ID, label: 'b', leader: 0, members: [] },
@@ -133,6 +139,7 @@ export async function startFederation({ directoryFile, faults = {} }) {
         const mount = cluster.label === 'b' ? touchMount(self) : null;
         if (url.pathname === '/v1/consensus/status') electIfNeeded(cluster);
         const isLeader = cluster.leader === index;
+        if (token && !PUBLIC_ROUTES.has(url.pathname) && request.headers.authorization !== token) return json(response, 401, { error: 'unauthorized' });
         if (url.pathname === '/health/local') return json(response, 200, { ok: true });
         if (url.pathname === '/v1/consensus/status') return json(response, 200, { currentRole: isLeader ? 'LEADER' : 'FOLLOWER' });
         if (url.pathname === '/v1/federation') {
@@ -144,11 +151,16 @@ export async function startFederation({ directoryFile, faults = {} }) {
           });
         }
         if (url.pathname === '/health') {
-          const remote = cluster.directory?.entries.filter((entry) => entry.enterpriseId !== cluster.enterpriseId) ?? [];
           return json(response, 200, {
             clusterHealthy: true,
             currentRole: isLeader ? 'LEADER' : 'FOLLOWER',
-            federation: { ...status(cluster, self), available: true },
+          });
+        }
+        if (url.pathname === '/v1/ops/snapshots/health') {
+          const remote = cluster.directory?.entries.filter((entry) => entry.enterpriseId !== cluster.enterpriseId) ?? [];
+          return json(response, 200, { contractVersion: 'ops.v1', degraded: false, degradedReason: null, data: {
+            clusterHealthy: true,
+            currentRole: isLeader ? 'LEADER' : 'FOLLOWER',
             sharding: {
               directoryEpoch: cluster.directory?.directoryEpoch ?? null,
               mountSource: cluster.directory ? 'directory' : 'static',
@@ -162,7 +174,7 @@ export async function startFederation({ directoryFile, faults = {} }) {
                 };
               }),
             },
-          });
+          } });
         }
         if (url.pathname === '/v1/propose-write' || url.pathname === '/v1/propose-delete') {
           const form = await readForm(request);
@@ -250,7 +262,7 @@ export async function setupFederation(t, faults, { directory, launchVars = {}, s
   const directoryFile = path.join(fedRoot, 'directory.json');
   await mkdir(fedRoot, { recursive: true });
   if (directory) await writeFile(directoryFile, `${JSON.stringify(directory)}\n`);
-  const federation = await start({ directoryFile, faults });
+  const federation = await start({ directoryFile, faults, token: FAKE_TOKEN });
   const jar = path.join(home, 'oak-segment-consensus.jar');
   await writeFile(jar, 'fixture jar');
   const jarSha = createHash('sha256').update('fixture jar').digest('hex');
@@ -324,6 +336,6 @@ export async function setupFederation(t, faults, { directory, launchVars = {}, s
     await rm(home, { force: true, recursive: true });
   });
   const config = { clusters, directoryFile, fedRoot, infraDir: home, options: { deadlineMs: 3_000, pollMs: 10, requestTimeoutMs: 2_000 } };
-  const env = { HOME: home, OAK_CONSENSUS_JAR: jar };
+  const env = { HOME: home, OAK_CONSENSUS_JAR: jar, OAK_VALIDATOR_AUTH_TOKEN: FAKE_TOKEN };
   return { config, controls, directoryFile, env, exec, federation, fedRoot, home, jar, jarSha, memberControl };
 }

@@ -134,7 +134,7 @@ test('failover of the endpoint B reads from (here A\'s leader) passes with 503s 
   assert.equal(failover.stop.output.includes('stopped'), true);
   assert.ok(failover.readOutcomes.reads.some((read) => read.status === 503 && read.code === 'mount_unavailable'));
   for (const name of ['F0-preflight', 'F1-baseline', 'F3-during-fault', 'F4-recovery', 'F5-end']) {
-    assert.ok(readFileSync(path.join(summary.evidenceDir, 'snapshots', name, 'b0-health.json'), 'utf8').includes('remoteMounts'), name);
+    assert.ok(readFileSync(path.join(summary.evidenceDir, 'snapshots', name, 'b0-ops-health.json'), 'utf8').includes('remoteMounts'), name);
   }
   const during = JSON.parse(readFileSync(path.join(summary.evidenceDir, 'snapshots', 'F3-during-fault', 'a1-health.json'), 'utf8'));
   assert.equal(during.status, 0, 'the stopped victim is recorded, not fatal');

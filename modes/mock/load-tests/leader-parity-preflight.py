@@ -4,6 +4,10 @@ import json
 import sys
 import urllib.request
 
+from validator_auth import validator_auth_token, validator_request
+
+AUTH_TOKEN = validator_auth_token()
+
 
 COUNTER_FIELDS = [
     "totalProposals",
@@ -15,7 +19,7 @@ COUNTER_FIELDS = [
 
 def fetch_json(url: str, timeout: float = 3.0):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with urllib.request.urlopen(validator_request(url, AUTH_TOKEN), timeout=timeout) as resp:
             body = resp.read().decode("utf-8", "replace")
             return json.loads(body), None
     except Exception as exc:

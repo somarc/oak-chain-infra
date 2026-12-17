@@ -231,7 +231,7 @@ test('GC on B observed through A\'s mount passes with bounded mount_stale reads'
   assert.deepEqual(rows.filter((row) => row[2] === 'required' && row[5] !== 'PASS'), [], lines.join('\n'));
   assert.equal(summary.status, 'PASS');
   assert.match(path.basename(summary.evidenceDir), /^gc-\d{8}T\d{6}Z$/);
-  for (const id of ['b-launched-with-gc-profile', 'a-launched-with-gc-defaults', 'gc-status-present', 'b-gc-settings-applied', 'a-gc-settings-default',
+  for (const id of ['b-launched-with-gc-profile', 'a-launched-with-gc-defaults', 'gc-status-present', 'gc-status-contract', 'b-gc-settings-applied', 'a-gc-settings-default',
     'binaries-indexed', 'a-reads-before-delete', 'deletes-absent-through-a', 'segment-gc-b0', 'segment-gc-b1', 'segment-gc-b2', 'binary-gc-released',
     'binary-index-entries-released', 'binary-records-deleted', 'a-control-never-missing', 'a-mount-503-bounded', 'a-doomed-present-until-deleted',
     'b-converged-control', 'b-converged-deleted', 'b-listing-converged', 'a-converged-control', 'a-listing-converged', 'control-binary-kept', 'no-unexpected-5xx']) {

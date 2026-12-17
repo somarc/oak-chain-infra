@@ -48,14 +48,23 @@ for port in "${PORTS[@]}"; do
   fi
   cluster_body_file="/tmp/oak-cluster-health-$port.json"
   cluster_code=$(oak_vcurl -s --max-time 3 -o "$cluster_body_file" -w "%{http_code}" "$HOST:$port/health" || echo "000")
-  role=$(python3 - "$cluster_body_file" <<'PY'
+  # Sharding is on the health snapshot (data.sharding, token via oak_vcurl), not on /health.
+  ops_health_file="/tmp/oak-ops-health-$port.json"
+  oak_vcurl -s --max-time 3 -o "$ops_health_file" "$HOST:$port/v1/ops/snapshots/health" || rm -f "$ops_health_file"
+  role=$(python3 - "$cluster_body_file" "$ops_health_file" <<'PY'
 import json
 import pathlib
 import sys
 p = pathlib.Path(sys.argv[1])
 try:
     data = json.loads(p.read_text())
-    sharding = data.get('sharding', {}) if isinstance(data, dict) else {}
+    try:
+        snapshot = json.loads(pathlib.Path(sys.argv[2]).read_text())
+        sharding = snapshot['data']['sharding']
+        if not isinstance(sharding, dict):
+            sharding = {}
+    except Exception:
+        sharding = {}
     fields = [
         data.get('currentRole', 'unknown'),
         str(sharding.get('enabled', False)).lower(),

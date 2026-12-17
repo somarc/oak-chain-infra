@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,6 +11,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const lib = path.join(repoRoot, 'modes/mock/validators/tests/lib/_sharding_health_lib.sh');
 
 const DIGEST = 'a'.repeat(64);
+const tokenDir = mkdtempSync(path.join(os.tmpdir(), 'sharding-health-'));
 
 function mount(overrides = {}) {
   return {
@@ -31,12 +34,21 @@ function sharding(overrides = {}) {
   };
 }
 
-// Fake members: each answers GET /health with whatever its health() returns at that moment.
+const TOKEN = 'sharding-health-test-token';
+
+// Fake members modelled on the validator: GET /health carries no sharding; GET /v1/ops/snapshots/health
+// (token required) answers the ops envelope whose data is whatever health() returns at that moment.
 async function members(healths) {
   const servers = await Promise.all(healths.map((health) => new Promise((resolve) => {
     const server = http.createServer((req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(health()));
+      const send = (status, body) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(body));
+      };
+      if (req.url === '/health') return send(200, { clusterHealthy: true, currentRole: 'FOLLOWER', status: 'UP', success: true });
+      if (req.url !== '/v1/ops/snapshots/health') return send(404, { error: 'not found' });
+      if (req.headers.authorization !== TOKEN) return send(401, { error: 'unauthorized' });
+      return send(200, { contractVersion: 'ops.v1', data: health(), degraded: false, degradedReason: null });
     });
     server.listen(0, '127.0.0.1', () => resolve(server));
   })));
@@ -46,10 +58,11 @@ async function members(healths) {
   };
 }
 
-function bash(script, args) {
+function bash(script, args, extraEnv = {}) {
   return new Promise((resolve) => {
     const child = spawn('bash', ['-c', `set -euo pipefail; source "$0"; ${script}`, lib, ...args], {
-      env: { ...process.env, SHARDING_HEALTH_POLL_SECONDS: '0.2' },
+      // A temp token file: oak_auth_load writes its curlrc next to it, never into ~/.config/oak-chain.
+      env: { ...process.env, OAK_VALIDATOR_AUTH_TOKEN: TOKEN, OAK_VALIDATOR_AUTH_TOKEN_FILE: path.join(tokenDir, 'validator-auth-token'), SHARDING_HEALTH_POLL_SECONDS: '0.2', ...extraEnv },
     });
     let stdout = '';
     child.stdout.on('data', (chunk) => { stdout += chunk; });
@@ -166,5 +179,16 @@ test('a member that does not answer keeps the gate waiting, then fails', async (
   await cluster.close();
   const result = await waitMounts([port], 1);
   assert.equal(result.code, 1);
-  assert.match(result.stdout, /no \/health JSON/);
+  assert.match(result.stdout, /no \/v1\/ops\/snapshots\/health JSON/);
+});
+
+test('sharding is read from the token-protected health snapshot, not /health', async () => {
+  const cluster = await members([() => ({ sharding: sharding() })]);
+  try {
+    const result = await bash('sharding_assert_cluster_members cluster-a 00-7f 128 "$@"', cluster.ports, { OAK_VALIDATOR_AUTH_TOKEN: 'wrong-token' });
+    assert.equal(result.code, 1);
+    assert.match(result.stdout, /\/v1\/ops\/snapshots\/health has no data\.sharding object \(a 401 means the validator token was not sent\)/);
+  } finally {
+    await cluster.close();
+  }
 });

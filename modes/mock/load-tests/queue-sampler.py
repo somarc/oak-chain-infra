@@ -6,9 +6,13 @@ import json
 import time
 import urllib.request
 
+from validator_auth import validator_auth_token, validator_request
+
+AUTH_TOKEN = validator_auth_token()
+
 def fetch_json(url: str, timeout: float = 3.0):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with urllib.request.urlopen(validator_request(url, AUTH_TOKEN), timeout=timeout) as resp:
             data = resp.read().decode("utf-8", "replace")
             return json.loads(data)
     except Exception:
@@ -61,7 +65,6 @@ def main():
             for port in ports:
                 base = f"{args.host}:{port}"
                 queue = fetch_json(f"{base}/v1/proposals/queue/stats")
-                pending = fetch_json(f"{base}/v1/proposals/pending/count")
                 consensus = fetch_json(f"{base}/v1/consensus/status")
 
                 row = {
@@ -69,7 +72,7 @@ def main():
                     "node": port,
                     "role": consensus.get("currentRole", ""),
                     "mempoolSize": queue.get("mempoolSize", ""),
-                    "pendingCount": pending.get("pendingCount", ""),
+                    "pendingCount": queue.get("pendingCount", ""),
                     "verifiedCount": queue.get("verifiedCount", ""),
                     "batchQueueSize": queue.get("batchQueueSize", ""),
                     "backpressurePendingCount": queue.get("backpressurePendingCount", ""),

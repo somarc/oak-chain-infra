@@ -79,7 +79,8 @@ still routes to the same shard; roles therefore use distinct first bytes.
 - `routing/sharding-3x3-smoke.sh`
   - Three-cluster authoritative routing proof.
 - What both routing smokes assert, through `lib/_sharding_health_lib.sh`
-  (JSON checks in `lib/sharding_health.py`):
+  (JSON checks in `lib/sharding_health.py`), on `data.sharding` of
+  `GET /v1/ops/snapshots/health` (token required; `/health` carries no sharding):
   - on every member of every cluster, not just validator-0: `sharding.enabled`,
     `localPrefixes`, `remoteMountCount` (a config echo, kept as sanity) and
     `authoritativeStoreSeparated`;
