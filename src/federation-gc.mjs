@@ -454,9 +454,10 @@ export async function runFederationGc(config, deps = {}) {
       const response = await call(`G0 ops-health ${tag(member)}`, 'GET', `${member.url}/v1/ops/snapshots/health`);
       const mount = (response.json?.data?.sharding?.remoteMounts ?? []).find((m) => String(m.enterpriseId ?? '').toLowerCase() === B.enterpriseId);
       mounts.push({ activeEndpoint: mount?.activeEndpoint ?? null, available: mount?.available === true, member: tag(member), seq: response.seq, verified: mount?.verified === true });
-      const gcBlock = member.index === 0 ? (await call(`G0 health ${tag(member)}`, 'GET', `${member.url}/health`)).json?.gc : null;
-      if (member.index === 0) assert('health-gc-block', { expected: '/health carries the gc block', kind: 'diagnostic', observed: gcBlock ? Object.keys(gcBlock) : null, ok: Boolean(gcBlock?.segment) });
     }
+    // GC state is GET /v1/gc/status only (gc.status.v2); /health carries no gc block.
+    const contracts = Object.fromEntries(allMembers.map((m) => [tag(m), statuses[tag(m)].json?.contractVersion ?? null]));
+    assert('gc-status-contract', { expected: 'GET /v1/gc/status contractVersion gc.status.v2 on all 6', kind: 'diagnostic', observed: contracts, ok: Object.values(contracts).every((v) => v === 'gc.status.v2') });
     assert('a-mounts-b-ready', { expected: 'every A member mounts enterprise B verified and available', observed: mounts, ok: mounts.every((m) => m.verified && m.available) });
     if (!mounts.every((m) => m.verified && m.available)) throw new Abort('A\'s mounts of enterprise B are not ready');
     const baselineDeletes = Object.fromEntries(B.members.map((m) => [tag(m), statuses[tag(m)].json.binary?.deletes ?? {}]));

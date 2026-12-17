@@ -50,7 +50,9 @@ export async function startGcFederation({ faults = {}, token = '' }) {
     const full = test ? 120_000 : 604_800_000;
     return { full, index: index_, polls: 0, runs: 0, size: 50_000_000, lastTail: null, lastFull: null, fullAfterDelete: 0, deletes: { absent: 0, failed: 0, ok: 0, pending: 0, skippedRecent: 0, skippedReferenced: 0 }, lastRelease: null, countedRelease: null, tail, test };
   };
+  // GET /v1/gc/status (contract gc.status.v2); /health carries no gc block, as on the validator.
   const gcBody = (gc) => ({
+    contractVersion: 'gc.status.v2',
     segment: {
       enabled: true, retainedGenerations: 2, tailIntervalMs: gc.tail, fullIntervalMs: gc.full, forceTimeoutSeconds: 0,
       estimationSizeDeltaBytes: gc.test ? 0 : 1_073_741_824, memoryThresholdPercent: 15, readerWindowMs: Math.min(gc.tail, gc.full),
@@ -140,7 +142,7 @@ export async function startGcFederation({ faults = {}, token = '' }) {
         if (p === '/v1/federation') {
           return json(response, 200, { charterDigest: `0x${cluster.label}`, clusterId: `0x${cluster.label}c`, directory: directory(), directoryDigest: '0xd1', gc: { readerWindowMs: Math.min(gc.tail, gc.full) }, status: { directoryEpoch: 2 } });
         }
-        if (p === '/health') return json(response, 200, { gc: gcBody(gc) });
+        if (p === '/health') return json(response, 200, { clusterHealthy: true, currentRole: isLeader ? 'LEADER' : 'FOLLOWER' });
         if (p === '/v1/ops/snapshots/health') {
           const other = cluster === clusterA ? clusterB : clusterA;
           return json(response, 200, { contractVersion: 'ops.v1', data: { sharding: { mountSource: 'directory', remoteMounts: [{ activeEndpoint: other.members[0].url, available: true, enterpriseId: other.enterpriseId, namespaces: other.namespaces, verified: true }] } }, degraded: false, degradedReason: null });

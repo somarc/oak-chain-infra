@@ -48,7 +48,8 @@ async function readForm(request) {
 //   electionRequests     consensus-status probes before a cluster replaces a leader that went down
 //   staleAfterRestart    a restarted member reports another directory digest
 // Like the validator, a fake started with a token answers 401 on every route but GET /health and /health/local
-// without it, and carries sharding only on GET /v1/ops/snapshots/health (data.sharding), not on /health.
+// without it, and carries sharding only on GET /v1/ops/snapshots/health (data.sharding), not on /health; federation
+// status is on GET /v1/federation only.
 export const FAKE_TOKEN = 'fake-federation-token';
 export const PUBLIC_ROUTES = new Set(['/health', '/health/local']);
 
@@ -153,7 +154,6 @@ export async function startFederation({ directoryFile, faults = {}, token = '' }
           return json(response, 200, {
             clusterHealthy: true,
             currentRole: isLeader ? 'LEADER' : 'FOLLOWER',
-            federation: { ...status(cluster, self), available: true },
           });
         }
         if (url.pathname === '/v1/ops/snapshots/health') {
