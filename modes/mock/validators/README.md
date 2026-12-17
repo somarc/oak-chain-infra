@@ -122,6 +122,12 @@ still carries a validator setting (`consensus.*`, `aeron.cluster.*`, `oak.shardi
 without a variable here (TLS, the dashboard URL, file store flush tuning, Aeron snapshot and reachability
 tuning) keep the validator defaults with these launchers.
 
+The launchers also refuse a consensus jar that predates configuration files, since it would ignore
+`--config`. A cluster launched before this change cannot restart one member at a time: its launch record
+pins the old jar (and may carry `-D` options in `EXTRA_JAVA_OPTS`). Rebuild oak-segment-consensus, stop
+the whole cluster, and start it again with `start-cluster.sh`, moving any `-D` setting to its variable
+(for example `-Doak.consensus.ingressAuth=ml-dsa-65` becomes `OAK_CONSENSUS_INGRESS_AUTH=ml-dsa-65`).
+
 ## Config
 
 - `config/mock.env`

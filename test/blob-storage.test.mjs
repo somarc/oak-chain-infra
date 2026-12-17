@@ -298,7 +298,7 @@ for (const mode of ['mock', 'sepolia']) {
       const bin = await stubJava(dir);
       await mkdir(path.join(dir, 'workspace/jackrabbit-oak'), { recursive: true });
       const jar = path.join(dir, 'oak-segment-consensus.jar');
-      await writeFile(jar, 'jar');
+      await writeFile(jar, 'jar org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class');
       const argsFile = path.join(dir, 'java-args.txt');
       const launcher = path.join(repoRoot, `modes/${mode}/validators/debug/run-validator-node.sh`);
       const run = (extra) => spawnSync('bash', [launcher, '0'], {

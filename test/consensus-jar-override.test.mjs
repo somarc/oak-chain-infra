@@ -33,8 +33,9 @@ async function launcherFixture() {
   const jarDir = path.join(dir, 'jackrabbit-oak-fed/oak-segment-consensus/target');
   await mkdir(jarDir, { recursive: true });
   const jar = path.join(jarDir, 'oak-segment-consensus.jar');
-  await writeFile(jar, 'federation jar bytes');
-  const sha = createHash('sha256').update('federation jar bytes').digest('hex');
+  const bytes = 'federation jar bytes org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class';
+  await writeFile(jar, bytes);
+  const sha = createHash('sha256').update(bytes).digest('hex');
   const env = (extra = {}) => ({
     OAK_BLOB_AWS_BUCKET: 'jar-test-bucket',
     OAK_BLOB_BACKEND: 'aws',
@@ -70,6 +71,11 @@ for (const [name, launcher] of [['mock', mockLauncher], ['sepolia', sepoliaLaunc
       const relative = run({ OAK_CONSENSUS_JAR: 'oak-segment-consensus.jar' });
       assert.equal(relative.status, 1);
       assert.match(relative.stdout, /must be an absolute path/);
+      const old = path.join(dir, 'old.jar');
+      await writeFile(old, 'a jar from before configuration files');
+      const unconfigurable = run({ OAK_CONSENSUS_JAR: old });
+      assert.equal(unconfigurable.status, 1);
+      assert.match(unconfigurable.stdout, /predates validator configuration files/);
       const missing = run({ OAK_CONSENSUS_JAR: path.join(dir, 'missing.jar') });
       assert.equal(missing.status, 1);
       assert.match(missing.stdout, /does not exist/);

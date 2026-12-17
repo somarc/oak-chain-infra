@@ -36,7 +36,7 @@ async function fixture() {
   const workspace = path.join(dir, 'workspace');
   await mkdir(path.join(workspace, 'jackrabbit-oak'), { recursive: true });
   const jar = path.join(dir, 'oak-segment-consensus.jar');
-  await writeFile(jar, 'jar bytes');
+  await writeFile(jar, 'jar bytes org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class');
   const env = (extra = {}) => ({
     CLUSTER_RUNTIME_ROOT: path.join(dir, 'root'),
     HOME: dir,

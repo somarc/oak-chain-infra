@@ -273,6 +273,12 @@ get_jar_timestamp() {
 }
 
 JAR_MODIFIED=$(get_jar_timestamp "$JAR_FILE")
+# A jar from before validators read <store>/config ignores --config and would start without its membership.
+if ! grep -aqF 'org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class' "$JAR_FILE"; then
+    echo "❌ ERROR: $JAR_FILE predates validator configuration files: it would ignore --config."
+    echo "   Rebuild oak-segment-consensus, or relaunch the whole cluster with a jar that reads them."
+    exit 1
+fi
 AGENTIC_JAR_MODIFIED=$(get_jar_timestamp "$AGENTIC_JAR_FILE")
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
