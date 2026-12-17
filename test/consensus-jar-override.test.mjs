@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -128,6 +128,63 @@ test('member.sh restarts a member with the launch record\'s jar and sha256, and 
     assert.match(other.stdout, /A member must run the jar its peers run/);
   } finally {
     // The stub exits by itself after 3 s; its command line names no store, so nothing else could match it.
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test('--build stamps the jar with the jackrabbit-oak commit and dirty state, and a failed build launches nothing', { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'oak-build-stamp-'));
+  try {
+    // start-cluster.sh finds jackrabbit-oak beside its own checkout, so it runs from a copy in the workspace.
+    const repo = path.join(dir, 'workspace/jackrabbit-oak');
+    await mkdir(repo, { recursive: true });
+    const validators = path.join(dir, 'workspace/oak-chain-infra/modes/mock/validators');
+    for (const sub of ['config', 'debug', 'lifecycle', 'monitoring']) {
+      await cp(path.join(repoRoot, 'modes/mock/validators', sub), path.join(validators, sub), { recursive: true });
+    }
+    await cp(path.join(repoRoot, 'src'), path.join(dir, 'workspace/oak-chain-infra/src'), { recursive: true });
+    const git = (...args) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+    git('init', '-q');
+    await writeFile(path.join(repo, 'pom.xml'), '<project/>\n');
+    git('add', 'pom.xml');
+    git('commit', '-q', '-m', 'base');
+    const revision = git('rev-parse', 'HEAD').stdout.trim();
+    const bin = path.join(dir, 'bin');
+    await mkdir(bin, { recursive: true });
+    // A stand-in mvn: records where it ran and its arguments, then fails like a broken build.
+    await writeFile(path.join(bin, 'mvn'), '#!/bin/bash\nprintf "%s\\n" "$PWD" "$@" > "$MVN_ARGS_FILE"\nexit 7\n');
+    await chmod(path.join(bin, 'mvn'), 0o755);
+    const argsFile = path.join(dir, 'mvn-args.txt');
+    const port = String(await freePort());
+    const build = () => spawnSync('bash', [path.join(validators, 'lifecycle/start-cluster.sh'), '--build', '--no-caffeinate'], {
+      encoding: 'utf8',
+      env: {
+        CLUSTER_RUNTIME_ROOT: path.join(dir, 'root'), HOME: dir, MVN_ARGS_FILE: argsFile,
+        OAK_VALIDATOR_HTTP_BASE_PORT: port, PATH: `${bin}:${process.env.PATH}`,
+      },
+      timeout: 30_000,
+    });
+    const mvnArgs = async () => (await readFile(argsFile, 'utf8')).trim().split('\n');
+
+    let result = build();
+    assert.equal(result.status, 7, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout, /Starting validator/, 'a failed build launches nothing');
+    assert.match(result.stdout, new RegExp(`Building oak-segment-consensus from jackrabbit-oak ${revision.slice(0, 10)}\\.\\.\\.`));
+    assert.deepEqual(await mvnArgs(), [
+      repo, '-pl', 'oak-segment-consensus', '-am', 'package', '-DskipTests',
+      `-Doak.source.revision=${revision}`, '-Doak.source.dirty=false',
+    ]);
+
+    await writeFile(path.join(repo, 'Untracked.java'), 'class Untracked {}\n');
+    result = build();
+    assert.match(result.stdout, /\(uncommitted changes\)\.\.\./);
+    assert.ok((await mvnArgs()).includes('-Doak.source.dirty=true'), 'an untracked file can be compiled in: dirty');
+
+    await rm(path.join(repo, '.git'), { force: true, recursive: true });
+    result = build();
+    assert.match(result.stdout, /is not a git checkout: the jar's source revision stays unrecorded/);
+    assert.deepEqual((await mvnArgs()).slice(1), ['-pl', 'oak-segment-consensus', '-am', 'package', '-DskipTests']);
+  } finally {
     await rm(dir, { force: true, recursive: true });
   }
 });

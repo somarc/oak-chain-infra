@@ -14,7 +14,7 @@ Validator-only local operations for Oak Chain mock mode.
 
 - `lifecycle/start-cluster.sh`
   - Launches validator nodes 0/1/2 in background.
-  - Optional `--build` compiles `oak-segment-consensus` and any optional validator-side modules present in the current `jackrabbit-oak` branch before launch.
+  - Optional `--build` compiles `oak-segment-consensus` and any optional validator-side modules present in the current `jackrabbit-oak` branch before launch, stamping the jar's manifest with the `jackrabbit-oak` commit and whether the tree had uncommitted or untracked changes (`Oak-Source-Revision`, `Oak-Source-Dirty`; the mock console shows it as the member's jar, `*` when dirty). A failed build stops the launch.
   - Checks the blob storage settings (`lib/blob-storage.sh`) before anything is stopped, wiped or launched, and fails naming the missing variables.
   - Refuses an `EXTRA_JAVA_OPTS` that still carries a validator `-D` option before anything is stopped or launched, naming the variable to use instead (see [Validator configuration](#validator-configuration)).
   - Writes `$PID_DIR/cluster-launch.env` (size, ports, Aeron dirs, the sharding, federation and GC variables, `EXTRA_JAVA_OPTS`, the blob store by name: backend, bucket/region/endpoint or container, never credentials) so single members can later be restarted with identical membership and configuration. One `KEY=VALUE` per line, value verbatim after the first `=`, never sourced (`lifecycle/lib/launch-record.sh`).

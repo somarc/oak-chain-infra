@@ -613,12 +613,26 @@ build_consensus_jars() {
     return 1
   fi
 
+  # The jar's manifest names the commit it was built from and whether the tree differed from it
+  # (Oak-Source-Revision, Oak-Source-Dirty; untracked files count, they can be compiled in).
+  local revision dirty=false
+  local -a stamp=()
+  if revision="$(git -C "$jr_oak_dir" rev-parse --verify -q HEAD 2>/dev/null)"; then
+    [ -z "$(git -C "$jr_oak_dir" status --porcelain 2>/dev/null)" ] || dirty=true
+    stamp=("-Doak.source.revision=$revision" "-Doak.source.dirty=$dirty")
+  fi
+
   build_targets="$(validator_reactor_modules "$jr_oak_dir")"
   build_label="${build_targets//,/ + }"
-  echo "• Building $build_label..."
+  if [ "${#stamp[@]}" -gt 0 ]; then
+    echo "• Building $build_label from jackrabbit-oak ${revision:0:10}$([ "$dirty" = "true" ] && echo ' (uncommitted changes)')..."
+  else
+    echo "• Building $build_label..."
+    echo "⚠️  $jr_oak_dir is not a git checkout: the jar's source revision stays unrecorded."
+  fi
   (
     cd "$jr_oak_dir"
-    mvn -pl "$build_targets" -am package -DskipTests
+    mvn -pl "$build_targets" -am package -DskipTests "${stamp[@]+"${stamp[@]}"}"
   )
 }
 
