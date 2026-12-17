@@ -3,6 +3,8 @@ set -euo pipefail
 
 # shellcheck source=../lifecycle/lib/validator-auth.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lifecycle/lib/validator-auth.sh"
+# shellcheck source=../lifecycle/lib/detach.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lifecycle/lib/detach.sh"
 oak_auth_load
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -184,8 +186,7 @@ start_bg() {
     fi
     rm -f "$WATCHDOG_PID_FILE"
   fi
-  nohup "$0" --run --interval "$WATCHDOG_INTERVAL_SECONDS" >> "$WATCHDOG_LOG_FILE" 2>&1 &
-  echo $! > "$WATCHDOG_PID_FILE"
+  oak_detach "$WATCHDOG_PID_FILE" "$WATCHDOG_LOG_FILE" "$0" --run --interval "$WATCHDOG_INTERVAL_SECONDS"
   sleep 1
   echo "validator-watchdog:UP pid=$(cat "$WATCHDOG_PID_FILE") log=$WATCHDOG_LOG_FILE"
 }

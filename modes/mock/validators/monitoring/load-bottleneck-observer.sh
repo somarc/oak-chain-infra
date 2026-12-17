@@ -3,6 +3,8 @@ set -euo pipefail
 
 # shellcheck source=../lifecycle/lib/validator-auth.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lifecycle/lib/validator-auth.sh"
+# shellcheck source=../lifecycle/lib/detach.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lifecycle/lib/detach.sh"
 oak_auth_load
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -166,8 +168,7 @@ start_bg() {
     fi
     rm -f "$OBSERVER_PID_FILE"
   fi
-  nohup "$0" --run --interval "$OBSERVER_INTERVAL_SECONDS" >> "$OBSERVER_LOG_FILE" 2>&1 &
-  echo $! > "$OBSERVER_PID_FILE"
+  oak_detach "$OBSERVER_PID_FILE" "$OBSERVER_LOG_FILE" "$0" --run --interval "$OBSERVER_INTERVAL_SECONDS"
   sleep 1
   echo "load-observer:UP pid=$(cat "$OBSERVER_PID_FILE") log=$OBSERVER_LOG_FILE"
 }

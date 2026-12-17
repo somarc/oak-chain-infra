@@ -10,14 +10,17 @@ source "$SCRIPT_DIR/lib/launch-record.sh"
 source "$SCRIPT_DIR/lib/blob-storage.sh"
 # shellcheck source=lib/validator-auth.sh
 source "$SCRIPT_DIR/lib/validator-auth.sh"
+# shellcheck source=lib/detach.sh
+source "$SCRIPT_DIR/lib/detach.sh"
+# shellcheck source=lib/java-runtime.sh
+source "$SCRIPT_DIR/lib/java-runtime.sh"
+# shellcheck source=lib/ingress-auth.sh
+source "$SCRIPT_DIR/lib/ingress-auth.sh"
 export OAK_BLOCKCHAIN_MODE="${OAK_BLOCKCHAIN_MODE:-mock}"
 export OAK_RATE_LIMIT_ENABLED="${OAK_RATE_LIMIT_ENABLED:-false}"
 export OAK_CLUSTER_ENV="${OAK_CLUSTER_ENV:-test}"
 export OAK_CLUSTER_SESSION_TIMEOUT_SECONDS="${OAK_CLUSTER_SESSION_TIMEOUT_SECONDS:-30}"
 VALIDATOR_SCRIPT="$SCRIPT_DIR/../debug/run-validator-node.sh"
-PREVENT_SLEEP_SCRIPT="$SCRIPT_DIR/prevent-sleep.sh"
-WATCHDOG_SCRIPT="$SCRIPT_DIR/../monitoring/validator-failure-watchdog.sh"
-LOAD_OBSERVER_SCRIPT="$SCRIPT_DIR/../monitoring/load-bottleneck-observer.sh"
 CLUSTER_NAME="${OAK_CLUSTER_NAME:-single-cluster}"
 CLUSTER_RUNTIME_ROOT="${CLUSTER_RUNTIME_ROOT:-$HOME/oak-chain}"
 PID_DIR="${PID_DIR:-$CLUSTER_RUNTIME_ROOT/pids}"
@@ -117,6 +120,9 @@ Environment:
   OAK_QUEUE_TUNING_SYSTEM_PROP_FALLBACK true|false (default true). Keep JVM -D fallback while validating OSGi pickup.
   OAK_RATE_LIMIT_ENABLED                true|false HTTP rate limiting (default false in mock mode).
   OAK_CONSENSUS_JAR                     Absolute path of the consensus jar every member runs (default: workspace search).
+  OAK_JAVA_HOME                         JDK every member runs (default: the java on PATH); recorded, so member restarts reuse it.
+  OAK_CONSENSUS_INGRESS_AUTH            off (default) or ml-dsa-65: Aeron ingress admits only members proving their ML-DSA-65
+                                        identity; missing identities and the trusted keys file are created from the jar.
 EOF
 }
 
@@ -232,6 +238,27 @@ if [ -n "${OAK_CONSENSUS_JAR:-}" ]; then
   export OAK_CONSENSUS_JAR_SHA256="$jar_sha256"
   echo "• Consensus JAR override: $OAK_CONSENSUS_JAR (sha256 $OAK_CONSENSUS_JAR_SHA256)"
 fi
+# The JDK every member runs (lib/java-runtime.sh): resolved once and recorded, so a member restarted
+# later runs it too. When java.home cannot be read, members run the java on PATH, unrecorded.
+if [ -n "${OAK_JAVA_HOME:-}" ] && [ ! -x "$OAK_JAVA_HOME/bin/java" ]; then
+  echo "❌ OAK_JAVA_HOME has no bin/java: $OAK_JAVA_HOME"
+  exit 1
+fi
+OAK_JAVA_HOME="$(oak_java_resolve_home)"
+if [ -n "$OAK_JAVA_HOME" ] && [ -x "$OAK_JAVA_HOME/bin/java" ]; then
+  export OAK_JAVA_HOME
+  echo "• Java: $(oak_java_version "$OAK_JAVA_HOME") ($OAK_JAVA_HOME)"
+else
+  unset OAK_JAVA_HOME
+  echo "• Java: java on PATH (java.home unknown; not recorded)"
+fi
+
+# Aeron ingress authentication (oak-segment-consensus IngressAuth): off, or ml-dsa-65 with each member's
+# identity in its store and every member trusting $CLUSTER_RUNTIME_ROOT/pq-trusted-keys.txt.
+case "${OAK_CONSENSUS_INGRESS_AUTH:=off}" in
+  off | ml-dsa-65) export OAK_CONSENSUS_INGRESS_AUTH ;;
+  *) echo "❌ OAK_CONSENSUS_INGRESS_AUTH must be off or ml-dsa-65, not $OAK_CONSENSUS_INGRESS_AUTH"; exit 1 ;;
+esac
 export OAK_CLUSTER_SIZE="$CLUSTER_SIZE"
 
 if [ "$CLUSTER_SIZE" = "5" ]; then
@@ -351,82 +378,9 @@ cleanup_stale_pid_file() {
   fi
 }
 
-wait_for_pid_file_value() {
-  local pid_file="$1"
-  local timeout_tenths="${2:-50}"
-  local pid=""
-  local remaining="$timeout_tenths"
-
-  while [ "$remaining" -gt 0 ]; do
-    if [ -f "$pid_file" ]; then
-      pid="$(tr -d '[:space:]' < "$pid_file" 2>/dev/null || true)"
-    else
-      pid=""
-    fi
-    if [ -n "$pid" ]; then
-      printf '%s\n' "$pid"
-      return 0
-    fi
-    remaining=$((remaining - 1))
-    sleep 0.1
-  done
-
-  return 1
-}
-
 # Only listeners that belong to this runtime root are killed; others are reported and skipped.
 kill_ports() {
   oak_guard_kill_owned_ports "$CLUSTER_RUNTIME_ROOT" "$PID_DIR" "$@"
-}
-
-launch_detached_process() {
-  local pid_file="$1"
-  local log_file="$2"
-  shift 2
-
-  mkdir -p "$(dirname "$pid_file")" "$(dirname "$log_file")"
-
-  if command -v setsid >/dev/null 2>&1; then
-    setsid "$@" >>"$log_file" 2>&1 &
-    echo $! > "$pid_file"
-    return 0
-  fi
-
-  if command -v python3 >/dev/null 2>&1; then
-    python3 - "$pid_file" "$log_file" "$@" <<'PY'
-import os
-import sys
-
-pid_file = sys.argv[1]
-log_file = sys.argv[2]
-cmd = sys.argv[3:]
-
-pid = os.fork()
-if pid > 0:
-    os._exit(0)
-
-os.setsid()
-
-pid = os.fork()
-if pid > 0:
-    with open(pid_file, "w", encoding="utf-8") as handle:
-        handle.write(f"{pid}\n")
-    os._exit(0)
-
-with open(log_file, "ab", buffering=0) as log:
-    os.dup2(log.fileno(), 1)
-    os.dup2(log.fileno(), 2)
-os.execvp(cmd[0], cmd)
-PY
-    if ! wait_for_pid_file_value "$pid_file" >/dev/null; then
-      return 1
-    fi
-    return 0
-  fi
-
-  echo "⚠️  setsid/python3 unavailable; falling back to nohup for detached launch"
-  nohup "$@" >>"$log_file" 2>&1 &
-  echo $! > "$pid_file"
 }
 
 cleanup_aeron_runtime() {
@@ -767,8 +721,15 @@ EOF
     "EXTRA_JAVA_OPTS=${EXTRA_JAVA_OPTS:-}" \
     "OAK_CONSENSUS_JAR=${OAK_CONSENSUS_JAR:-}" \
     "OAK_CONSENSUS_JAR_SHA256=${OAK_CONSENSUS_JAR_SHA256:-}" \
+    "OAK_JAVA_HOME=${OAK_JAVA_HOME:-}" \
+    "OAK_CONSENSUS_INGRESS_AUTH=$OAK_CONSENSUS_INGRESS_AUTH" \
     "LAUNCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
+if [ "$OAK_CONSENSUS_INGRESS_AUTH" = "ml-dsa-65" ] && ! oak_ingress_keys_ensure "$CLUSTER_RUNTIME_ROOT" \
+    "${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar}" "${NODES[@]}"; then
+  exit 1
+fi
+
 if ! write_launch_record; then
   exit 1
 fi
@@ -782,7 +743,7 @@ for node in "${NODES[@]}"; do
 
   rm -f "$pid_file"
   echo "• Starting validator-$node"
-  launch_detached_process "$pid_file" "$LOG_DIR/start-validator-${node}.log" \
+  oak_detach "$pid_file" "$LOG_DIR/start-validator-${node}.log" \
     "$VALIDATOR_SCRIPT" "$node"
   sleep 1
 
@@ -802,27 +763,18 @@ else
       OPS_UPSTREAM_BASE="$OPS_PROXY_UPSTREAM" \
       OPS_UPSTREAM_AUTH_TOKEN="$OAK_VALIDATOR_AUTH_TOKEN" \
       OPS_MOCK_PORT="$OPS_PROXY_PORT" \
-      launch_detached_process "$OPS_PROXY_PID_FILE" "$OPS_PROXY_LOG_FILE" \
+      oak_detach "$OPS_PROXY_PID_FILE" "$OPS_PROXY_LOG_FILE" \
         bash -lc "cd \"$OPS_EDGE_WORKER_DIR\" && exec node src/ops-api-worker.mjs"
     sleep 1
   fi
 fi
 
-if [ "$NO_CAFFEINATE" = "false" ] && [ -x "$PREVENT_SLEEP_SCRIPT" ]; then
-  PID_DIR="$PID_DIR" "$PREVENT_SLEEP_SCRIPT" start >/dev/null 2>&1 || true
-fi
-
-if [ "$ENABLE_WATCHDOG" = "true" ] && [ -x "$WATCHDOG_SCRIPT" ]; then
-  WATCHDOG_INTERVAL_SECONDS="${WATCHDOG_INTERVAL_SECONDS:-5}" \
-    OAK_CLUSTER_SIZE="$CLUSTER_SIZE" \
-    "$WATCHDOG_SCRIPT" --start >/dev/null 2>&1 || true
-fi
-
-if [ "$ENABLE_LOAD_OBSERVER" = "true" ] && [ -x "$LOAD_OBSERVER_SCRIPT" ]; then
-  OBSERVER_INTERVAL_SECONDS="${OBSERVER_INTERVAL_SECONDS:-5}" \
-    OAK_CLUSTER_SIZE="$CLUSTER_SIZE" \
-    "$LOAD_OBSERVER_SCRIPT" --start >/dev/null 2>&1 || true
-fi
+services_args=()
+[ "$NO_CAFFEINATE" = "true" ] && services_args+=(--no-caffeinate)
+[ "$ENABLE_WATCHDOG" = "true" ] || services_args+=(--no-watchdog)
+[ "$ENABLE_LOAD_OBSERVER" = "true" ] || services_args+=(--no-load-observer)
+CLUSTER_RUNTIME_ROOT="$CLUSTER_RUNTIME_ROOT" PID_DIR="$PID_DIR" LOG_DIR="$LOG_DIR" \
+  "$SCRIPT_DIR/start-services.sh" "${services_args[@]+"${services_args[@]}"}" || true
 
 deadline=$(( $(date +%s) + WAIT_SECONDS ))
 all_up=false
