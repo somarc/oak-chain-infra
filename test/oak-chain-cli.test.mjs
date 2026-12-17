@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const repoRoot = '/Users/mhess/aem/aem-code/OAK/oak-chain-infra';
+// This checkout, not a fixed one: the tests exercise the CLI they sit next to.
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cliPath = path.join(repoRoot, 'bin/oak-chain.mjs');
 
 function runCli(args, options = {}) {
@@ -254,6 +257,41 @@ test('proposal status reads proposal lifecycle endpoint', async () => {
     assert.equal(result.stdout.trim(), 'COMMITTED');
   } finally {
     await cluster.close();
+  }
+});
+
+test('config show reads /v1/config; config changed keeps only non-default properties, credentials as configured', async () => {
+  const body = JSON.parse(readFileSync(path.join(repoRoot, 'fixtures/v1-config.json'), 'utf8'));
+  const seen = [];
+  const server = await startFixtureServer((url) => {
+    seen.push(url);
+    return url === '/v1/config' ? { body } : null;
+  });
+  try {
+    const show = await runCli(['config', 'show', '--base-url', server.url, '--field', 'contractVersion', '--raw']);
+    assert.equal(show.code, 0, show.stderr);
+    assert.equal(show.stdout.trim(), 'config.v1');
+    const changed = await runCli(['config', 'changed', '--base-url', server.url]);
+    assert.equal(changed.code, 0, changed.stderr);
+    const view = JSON.parse(changed.stdout);
+    const ids = Object.fromEntries(view.pids.map(({ attributes, pid }) => [pid.split('.').pop(), attributes.map(({ id }) => id)]));
+    assert.deepEqual(ids, {
+      AeronClusterConfig: ['enabled', 'basePort', 'selfUrl', 'clusterEnvironment'],
+      BlobUrlTuningConfig: ['keys', 'ttl.seconds'],
+      NodeRuntimeTuningConfig: ['http.bind.host'],
+      RevisionGcTuningConfig: ['tail.interval.ms', 'full.interval.ms'],
+      StorageBackendTuningConfig: ['blob.backend', 'blob.file.path'],
+      TokenAuthTuningConfig: ['auth.token'],
+    }, 'sessionTimeoutSeconds is in the file but equals its default');
+    const token = view.pids.find(({ pid }) => pid.endsWith('TokenAuthTuningConfig')).attributes[0];
+    assert.deepEqual(token, { configured: true, id: 'auth.token', source: 'env' });
+    assert.deepEqual(seen, ['/v1/config', '/v1/config']);
+    for (const legacy of ['schema', 'sources', 'coverage', 'delta']) {
+      const result = await runCli(['config', legacy, '--base-url', server.url]);
+      assert.notEqual(result.code, 0, `config ${legacy} is gone`);
+    }
+  } finally {
+    await server.close();
   }
 });
 

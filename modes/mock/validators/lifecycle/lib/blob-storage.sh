@@ -4,9 +4,11 @@
 # one cloud bucket (AWS S3, Cloudflare R2, any S3-compatible store) or one Azure Blob container.
 # With a cloud store each member keeps its own local cache under its store dir. The launchers call
 # oak_blob_default_local, so a cluster started without OAK_BLOB_BACKEND uses <runtime root>/blobs.
-# The validator reads every setting from the environment it inherits, so nothing here becomes a
-# -D flag: access keys and connection strings must never show up in `ps`, the launch record or a
-# log. Export them in your own shell (or in the workspace .env.local, which is gitignored).
+# The launcher writes these into the validator's configuration (src/validator-config.mjs): the store by
+# name, credentials only as $[env:…] references the validator resolves from the environment it inherits.
+# Nothing here becomes a -D flag: access keys and connection strings must never show up in `ps`, a file,
+# the launch record or a log. Export them in your own shell (or in the workspace .env.local, which is
+# gitignored).
 #
 #   OAK_BLOB_BACKEND                  file | aws | azure (launchers default to file)
 #   file (validators on one host)

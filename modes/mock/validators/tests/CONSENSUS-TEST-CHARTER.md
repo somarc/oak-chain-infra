@@ -160,7 +160,7 @@ Record:
 - JAR path, SHA-256, size, mtime, manifest, and source commit if available;
 - Java, macOS, hardware/RAM versions, and the blob backend and bucket/container (never credentials);
 - sanitized JVM arguments and environment;
-- `/v1/config/osgi`, `/sources`, `/delta`, `/coverage` from every node;
+- `/v1/config` (contract `config.v1`: every PID with each property's value, default and source, and the JVM settings) from every node;
 - resource limits and abort thresholds;
 - exact invoked commands and approved fault actions.
 
@@ -233,7 +233,7 @@ After rollout of the source fixes drafted with this charter:
 - follower term projection hydrates after leader discovery and is marked as synthesized/local until a native term source exists;
 - leadership history separates wall-clock observation time and Aeron cluster time, and records the post-transition term;
 - topology introspection reports node IDs `0/1/2`, self URL configured, and two peers per node;
-- rate-limit source distinguishes defaults from explicit system/OSGi values and matches actual startup enforcement;
+- rate-limit source (`/v1/config`: `default`, `file`, `env`, `secret`) distinguishes defaults from configured values and matches actual startup enforcement;
 - segment byte gauge equals top-level `data*.tar` logical bytes, not Aeron sparse files or allocated disk;
 - `/v1/head.committedHead` is JSON null when no committed head exists.
 

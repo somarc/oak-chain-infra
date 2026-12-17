@@ -1,0 +1,1433 @@
+{
+ "contractVersion": "config.v1",
+ "generatedAtMs": 1797481483394,
+ "directory": "/tmp/osgi-config-live/validator-0/config",
+ "appliesOn": "restart",
+ "pids": [
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig",
+   "name": "Oak Chain - Aeron Cluster",
+   "description": "Consensus membership, member identity and Aeron Cluster transport. Every member of a cluster needs the same hostnames, base port and peer URL set; changes apply on restart.",
+   "file": "/tmp/osgi-config-live/validator-0/config/org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig.cfg.json",
+   "changed": 4,
+   "attributes": [
+    {
+     "id": "enabled",
+     "name": "Enabled",
+     "description": "Start Aeron Cluster consensus. When false, Aeron does not start and writes return 503.",
+     "type": "Boolean",
+     "default": false,
+     "value": true,
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "nodeId",
+     "name": "Node ID",
+     "description": "This member's index in Hostnames.",
+     "type": "Integer",
+     "default": 0,
+     "value": 0,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "hostnames",
+     "name": "Hostnames",
+     "description": "Host of each member, in member order; the count sets the cluster size on a fresh start. Empty: this member alone.",
+     "type": "String[]",
+     "default": [],
+     "value": [],
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "basePort",
+     "name": "Base Port",
+     "description": "Aeron uses UDP ports basePort + 100 x nodeId + 1 to 7.",
+     "type": "Integer",
+     "default": 9000,
+     "value": 19500,
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "selfUrl",
+     "name": "Self URL",
+     "description": "This member's HTTP URL, as its peers reach it. Empty: http://localhost:<port>.",
+     "type": "String",
+     "default": "",
+     "value": "http://127.0.0.1:18390",
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "peerUrls",
+     "name": "Peer URLs",
+     "description": "HTTP URLs of the other members.",
+     "type": "String[]",
+     "default": [],
+     "value": [],
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "observeElections",
+     "name": "Observe Elections",
+     "description": "Observe elections before the genesis write.",
+     "type": "Boolean",
+     "default": false,
+     "value": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "logClusterStateDetails",
+     "name": "Log Cluster State Details",
+     "description": "Verbose cluster startup logging.",
+     "type": "Boolean",
+     "default": false,
+     "value": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "clusterEnvironment",
+     "name": "Cluster Environment",
+     "description": "Environment label (dev, staging, prod); reported only.",
+     "type": "String",
+     "default": "",
+     "value": "osgi-config-live-check",
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "sessionTimeoutSeconds",
+     "name": "Session Timeout (s)",
+     "description": "Aeron cluster client session timeout.",
+     "type": "Integer",
+     "default": 30,
+     "value": 30,
+     "source": "file",
+     "changed": false
+    },
+    {
+     "id": "mediaDriverTimeoutMs",
+     "name": "Media Driver Timeout (ms)",
+     "description": "Media driver liveness timeout (driverTimeoutMs). It also bounds how long a restart waits for a killed driver's directory.",
+     "type": "Integer",
+     "default": 60000,
+     "value": 60000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "socketSendBufferBytes",
+     "name": "Socket Send Buffer (bytes)",
+     "description": "Media driver SO_SNDBUF.",
+     "type": "Integer",
+     "default": 16384,
+     "value": 16384,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "socketReceiveBufferBytes",
+     "name": "Socket Receive Buffer (bytes)",
+     "description": "Media driver SO_RCVBUF; at least the initial window length (aeron.rcv.initial.window.length), or Aeron refuses to start. 0: the initial window length.",
+     "type": "Integer",
+     "default": 0,
+     "value": 0,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "publicationTermBufferLengthBytes",
+     "name": "Publication Term Buffer Length (bytes)",
+     "description": "Media driver publication term buffer length.",
+     "type": "Integer",
+     "default": 67108864,
+     "value": 67108864,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "clusterTermLengthBytes",
+     "name": "Cluster Term Length (bytes)",
+     "description": "Term length of the ingress and log channels.",
+     "type": "Integer",
+     "default": 134217728,
+     "value": 134217728,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "maxConcurrentSessions",
+     "name": "Max Concurrent Sessions",
+     "description": "Consensus module client session limit.",
+     "type": "Integer",
+     "default": 10,
+     "value": 10,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "snapshotIntervalMs",
+     "name": "Snapshot Interval (ms)",
+     "description": "The leader requests an Aeron snapshot this often; 0 disables the time trigger.",
+     "type": "Long",
+     "default": 600000,
+     "value": 600000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "snapshotEntryInterval",
+     "name": "Snapshot Entry Interval",
+     "description": "The leader requests an Aeron snapshot after this many applied entries; 0 disables the entry trigger.",
+     "type": "Long",
+     "default": 10000,
+     "value": 10000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "reachabilityCacheMs",
+     "name": "Reachability Cache (ms)",
+     "description": "How long a peer reachability probe result is reused.",
+     "type": "Long",
+     "default": 5000,
+     "value": 5000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "reachabilityConnectTimeoutMs",
+     "name": "Reachability Connect Timeout (ms)",
+     "description": "Peer reachability probe connect timeout.",
+     "type": "Integer",
+     "default": 1500,
+     "value": 1500,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "reachabilityReadTimeoutMs",
+     "name": "Reachability Read Timeout (ms)",
+     "description": "Peer reachability probe read timeout.",
+     "type": "Integer",
+     "default": 1500,
+     "value": 1500,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "ingressAuth",
+     "name": "Ingress Authentication",
+     "description": "off, or ml-dsa-65: the consensus module admits only sessions of members listed in the trusted keys that prove their ML-DSA-65 identity. Every member needs the same mode and keys.",
+     "type": "String",
+     "default": "off",
+     "value": "off",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "ingressAuthIdentity",
+     "name": "Ingress Identity",
+     "description": "This member's ML-DSA-65 identity file. Empty: pq-identity.properties in the store directory.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "ingressAuthTrustedKeys",
+     "name": "Ingress Trusted Keys",
+     "description": "Trusted member keys. Empty: pq-trusted-keys.txt in the directory above the store.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "peerProbeMode",
+     "name": "Peer Probe Mode",
+     "description": "http: health probes each peer over HTTP; none: no peer probes.",
+     "type": "String",
+     "default": "http",
+     "value": "http",
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig",
+   "name": "Oak Chain - Node Runtime",
+   "description": "Node wallet, HTTP binding and consensus safety gates of this validator.",
+   "file": "/tmp/osgi-config-live/validator-0/config/org.apache.jackrabbit.oak.segment.consensus.config.NodeRuntimeTuningConfig.cfg.json",
+   "changed": 1,
+   "attributes": [
+    {
+     "id": "wallet.keystore.path",
+     "name": "Wallet Keystore Path",
+     "description": "Node wallet keystore. Empty: <store>/validator-keystore.properties.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "wallet.passphrase",
+     "name": "Wallet Passphrase",
+     "description": "Passphrase of the node wallet key; set it as $[env:VALIDATOR_WALLET_PASSPHRASE]. Empty: the key is not encrypted.",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "http.bind.host",
+     "name": "HTTP Bind Host",
+     "description": "Bind address of every HTTP connector. Empty: all interfaces.",
+     "type": "String",
+     "default": "",
+     "value": "127.0.0.1",
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "http.port",
+     "name": "Plain HTTP Port",
+     "description": "Extra plain-HTTP port when TLS is enabled. 0: none.",
+     "type": "Integer",
+     "default": 0,
+     "value": 0,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "consensus.safety.enabled",
+     "name": "Consensus Safety",
+     "description": "Genesis v2 safety invariants. False stops the validator from starting.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "verify.signatures.on.apply",
+     "name": "Verify Signatures On Apply",
+     "description": "Every member checks the wallet signature of each replicated write and delete. Use the same value on every member.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig",
+   "name": "Oak Chain - API Token",
+   "description": "Token every guarded route requires; every validator of a cluster needs the same one.",
+   "file": "/tmp/osgi-config-live/validator-0/config/org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig.cfg.json",
+   "changed": 1,
+   "attributes": [
+    {
+     "id": "auth.token",
+     "name": "Auth Token",
+     "description": "API token. Set it as $[env:OAK_VALIDATOR_AUTH_TOKEN]; it is never reported.",
+     "type": "String",
+     "default": "",
+     "configured": true,
+     "source": "env",
+     "changed": true
+    },
+    {
+     "id": "auth.required",
+     "name": "Auth Required",
+     "description": "Without a token the validator refuses to start. False runs it without authentication.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.config.HttpTlsTuningConfig",
+   "name": "Oak Chain - HTTP TLS",
+   "description": "With TLS, --port serves HTTPS. PEM files are not loaded; convert them to a PKCS12 keystore.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "enabled",
+     "name": "Enabled",
+     "description": "Serve HTTPS on --port.",
+     "type": "Boolean",
+     "default": false,
+     "value": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "keystore.path",
+     "name": "Keystore Path",
+     "description": "Server keystore.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "keystore.password",
+     "name": "Keystore Password",
+     "description": "Set it as $[env:NAME].",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "keystore.type",
+     "name": "Keystore Type",
+     "description": "Keystore format.",
+     "type": "String",
+     "default": "PKCS12",
+     "value": "PKCS12",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "truststore.path",
+     "name": "Truststore Path",
+     "description": "Truststore for client certificates. Empty: none.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "truststore.password",
+     "name": "Truststore Password",
+     "description": "Set it as $[env:NAME].",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "client.auth",
+     "name": "Client Auth",
+     "description": "none, want or need.",
+     "type": "String",
+     "default": "none",
+     "value": "none",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "protocols",
+     "name": "Protocols",
+     "description": "Allowed TLS protocols.",
+     "type": "String[]",
+     "default": [
+      "TLSv1.2",
+      "TLSv1.3"
+     ],
+     "value": [
+      "TLSv1.2",
+      "TLSv1.3"
+     ],
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "ciphers",
+     "name": "Ciphers",
+     "description": "Allowed cipher suites. Empty: the built-in recommended list.",
+     "type": "String[]",
+     "default": [],
+     "value": [],
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.http.server.RateLimiterTuningConfig",
+   "name": "Oak Chain - HTTP Rate Limiter",
+   "description": "Rate-limiter throughput tuning.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "enabled",
+     "name": "Enabled",
+     "description": "Enable HTTP rate limiting.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "requests.per.second",
+     "name": "Requests Per Second",
+     "description": "Per-client request rate.",
+     "type": "Integer",
+     "default": 100,
+     "value": 100,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "burst.size",
+     "name": "Burst Size",
+     "description": "Per-client burst capacity.",
+     "type": "Integer",
+     "default": 200,
+     "value": 200,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "global.rps",
+     "name": "Global Requests Per Second",
+     "description": "Global request rate limit.",
+     "type": "Integer",
+     "default": 1000,
+     "value": 1000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "write.rps",
+     "name": "Write Requests Per Second",
+     "description": "Per-wallet write request rate.",
+     "type": "Integer",
+     "default": 10,
+     "value": 10,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.config.RuntimeUiTuningConfig",
+   "name": "Oak Chain - Browser UI",
+   "description": "The validator's local diagnostic pages.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "browser.ui.enabled",
+     "name": "Browser UI Enabled",
+     "description": "Serve the dashboard, explorer, API browser and configuration console.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "external.dashboard.url",
+     "name": "External Dashboard URL",
+     "description": "Link shown on the dashboard. Empty: none.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendTuningConfig",
+   "name": "Oak Chain - Storage Backends",
+   "description": "Where segments and binaries are stored. Mixed clouds (azure segments with aws blobs, or the reverse) are refused.",
+   "file": "/tmp/osgi-config-live/validator-0/config/org.apache.jackrabbit.oak.segment.consensus.config.StorageBackendTuningConfig.cfg.json",
+   "changed": 2,
+   "attributes": [
+    {
+     "id": "segment.backend",
+     "name": "Segment Backend",
+     "description": "local, azure or aws.",
+     "type": "String",
+     "default": "local",
+     "value": "local",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "segment.azure.connection.string",
+     "name": "Segment Azure Connection String",
+     "description": "Required with segment backend azure.",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "segment.azure.container",
+     "name": "Segment Azure Container",
+     "description": "Required with segment backend azure.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "segment.azure.root.prefix",
+     "name": "Segment Azure Root Prefix",
+     "description": "Path prefix of the segments in the container.",
+     "type": "String",
+     "default": "segments",
+     "value": "segments",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "segment.aws.bucket",
+     "name": "Segment AWS Bucket",
+     "description": "Required with segment backend aws.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "segment.aws.region",
+     "name": "Segment AWS Region",
+     "description": "Region of the segment bucket.",
+     "type": "String",
+     "default": "us-east-1",
+     "value": "us-east-1",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "segment.aws.dynamodb.table",
+     "name": "Segment AWS DynamoDB Table",
+     "description": "Required with segment backend aws.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "segment.aws.endpoint",
+     "name": "Segment AWS Endpoint",
+     "description": "Custom endpoint. Empty: the AWS endpoint of the region.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "blob.backend",
+     "name": "Blob Backend",
+     "description": "Required: file (validators on one host), aws (Amazon S3, Cloudflare R2, S3-compatible) or azure.",
+     "type": "String",
+     "default": "",
+     "value": "file",
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "blob.file.path",
+     "name": "Blob File Path",
+     "description": "Absolute directory shared by every validator of the cluster; required with blob backend file.",
+     "type": "String",
+     "default": "",
+     "value": "/tmp/osgi-config-live/blobs",
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "blob.azure.connection.string",
+     "name": "Blob Azure Connection String",
+     "description": "Required with blob backend azure.",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "blob.azure.container",
+     "name": "Blob Azure Container",
+     "description": "Required with blob backend azure; created if missing.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "blob.aws.bucket",
+     "name": "Blob AWS Bucket",
+     "description": "Required with blob backend aws.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "blob.aws.region",
+     "name": "Blob AWS Region",
+     "description": "Region of the blob bucket; auto for Cloudflare R2.",
+     "type": "String",
+     "default": "us-east-1",
+     "value": "us-east-1",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "blob.aws.endpoint",
+     "name": "Blob AWS Endpoint",
+     "description": "Custom endpoint (Cloudflare R2, S3-compatible), used with path-style requests. Empty: AWS.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "blob.aws.access.key.id",
+     "name": "Blob AWS Access Key ID",
+     "description": "Set together with the secret key. Both empty: the AWS SDK default credentials chain.",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "blob.aws.secret.access.key",
+     "name": "Blob AWS Secret Access Key",
+     "description": "Set together with the access key ID.",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlTuningConfig",
+   "name": "Oak Chain - Signed Blob URLs",
+   "description": "Signed, expiring blob download URLs. Every validator of a cluster needs the same keyring and times.",
+   "file": "/tmp/osgi-config-live/validator-0/config/org.apache.jackrabbit.oak.segment.http.server.binary.BlobUrlTuningConfig.cfg.json",
+   "changed": 2,
+   "attributes": [
+    {
+     "id": "keys",
+     "name": "Keys",
+     "description": "Keyring current;id:base64Key;... of 32-byte keys. Set it as $[env:OAK_BLOB_URL_KEYS]. Empty: off.",
+     "type": "String",
+     "default": "",
+     "configured": true,
+     "source": "secret",
+     "changed": true
+    },
+    {
+     "id": "ttl.seconds",
+     "name": "TTL (s)",
+     "description": "Default lifetime of a signed URL.",
+     "type": "Long",
+     "default": 300,
+     "value": 120,
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "max.ttl.seconds",
+     "name": "Max TTL (s)",
+     "description": "Longest lifetime a caller may ask for.",
+     "type": "Long",
+     "default": 3600,
+     "value": 3600,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "clock.skew.seconds",
+     "name": "Clock Skew (s)",
+     "description": "Clock skew tolerated between validators.",
+     "type": "Long",
+     "default": 60,
+     "value": 60,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "required",
+     "name": "Required",
+     "description": "Serve /api/blob/{id} to signed URLs only; startup fails without Keys.",
+     "type": "Boolean",
+     "default": false,
+     "value": false,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.config.BlockchainConfigTuningConfig",
+   "name": "Oak Chain - Payments",
+   "description": "Payment mode, chain endpoint and payment contract, checked before the store, HTTP or Aeron start.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "mode",
+     "name": "Mode",
+     "description": "mock simulates payments; local (chain id 31337) and sepolia (11155111) verify them on chain; mainnet is rejected in this version.",
+     "type": "String",
+     "default": "mock",
+     "value": "mock",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "contract.address",
+     "name": "Contract Address",
+     "description": "Deployed Oak payment contract. Empty: the mode's example address, which chain-backed modes reject.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "rpc.url",
+     "name": "RPC URL",
+     "description": "Absolute http(s) or ws(s) URL; eth_chainId must equal the mode's chain id.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "contract.codehash",
+     "name": "Contract Code Hash",
+     "description": "keccak256 of the contract's deployed code. Empty: not checked (a warning prints the observed hash).",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "gas.price.gwei",
+     "name": "Gas Price (gwei)",
+     "description": "Gas price assumed by write cost estimates.",
+     "type": "Long",
+     "default": 3,
+     "value": 3,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "gas.write.standard",
+     "name": "Write Gas Units - STANDARD",
+     "description": "Measured gas of a STANDARD write payment.",
+     "type": "Long",
+     "default": 74534,
+     "value": 74534,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "gas.write.express",
+     "name": "Write Gas Units - EXPRESS",
+     "description": "Measured gas of an EXPRESS write payment.",
+     "type": "Long",
+     "default": 74534,
+     "value": 74534,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "gas.write.priority",
+     "name": "Write Gas Units - PRIORITY",
+     "description": "Measured gas of a PRIORITY write payment.",
+     "type": "Long",
+     "default": 74534,
+     "value": 74534,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningConfig",
+   "name": "Oak Chain - Proposal Queue",
+   "description": "Performance and backpressure tuning for the proposal queue and Aeron write flow.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "confirmation.timeout.ms",
+     "name": "Confirmation Timeout (ms)",
+     "description": "Max time to wait for proposal confirmation before rejecting.",
+     "type": "Long",
+     "default": 300000,
+     "value": 300000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "required.confirmations",
+     "name": "Required Confirmations",
+     "description": "Minimum payment confirmations required before a verified proposal can leave the verifier stage. 0 uses the blockchain mode default (local 1, sepolia 3; mainnet counts only finalized blocks).",
+     "type": "Integer",
+     "default": 0,
+     "value": 0,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "restore.timeout.ms",
+     "name": "Restore Timeout (ms)",
+     "description": "Timeout applied to proposals restored from persistence. Uses confirmation timeout if <= 0.",
+     "type": "Long",
+     "default": 300000,
+     "value": 300000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "max.message.batch",
+     "name": "Max Aeron Batches Per Cycle",
+     "description": "Process up to N proposal batches per Aeron sender cycle.",
+     "type": "Integer",
+     "default": 10,
+     "value": 10,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "max.retry.count",
+     "name": "Max Retry Count",
+     "description": "Maximum retries before rejecting a proposal.",
+     "type": "Integer",
+     "default": 5,
+     "value": 5,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "finalization.chunk.size",
+     "name": "Finalization Chunk Size",
+     "description": "Max proposals per release chunk when draining verified work to Aeron (WAN-safe batching).",
+     "type": "Integer",
+     "default": 3,
+     "value": 3,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "finalization.chunk.delay.ms",
+     "name": "Finalization Chunk Delay (ms)",
+     "description": "Optional delay between verified release chunks. Set 0 to disable artificial pacing.",
+     "type": "Long",
+     "default": 0,
+     "value": 0,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "verifier.threads",
+     "name": "Verifier Threads",
+     "description": "Number of EVM verifier agent threads.",
+     "type": "Integer",
+     "default": 1,
+     "value": 1,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "processed.retention.ms",
+     "name": "Processed Retention (ms)",
+     "description": "How long to retain processed proposals for metrics/visibility.",
+     "type": "Long",
+     "default": 600000,
+     "value": 600000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "persistence.enabled",
+     "name": "Persistence Enabled",
+     "description": "Enable proposal queue durability file persistence.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "persistence.flush.interval.ms",
+     "name": "Persistence Flush Interval (ms)",
+     "description": "Async persistence flush interval. 0 disables interval-based flush.",
+     "type": "Long",
+     "default": 250,
+     "value": 250,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "persistence.flush.batch",
+     "name": "Persistence Flush Batch",
+     "description": "Flush after this many pending changes. 0 disables batch-based flush.",
+     "type": "Integer",
+     "default": 100,
+     "value": 100,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "max.pending.messages",
+     "name": "Max Pending Messages",
+     "description": "Maximum pending (unacknowledged) messages before backpressure applies.",
+     "type": "Long",
+     "default": 10000,
+     "value": 10000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "backpressure.timeout.ms",
+     "name": "Backpressure Timeout (ms)",
+     "description": "Timeout while waiting for pending messages to drain.",
+     "type": "Long",
+     "default": 30000,
+     "value": 30000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "backpressure.park.nanos",
+     "name": "Backpressure Park Nanos",
+     "description": "Park duration (ns) while waiting under backpressure.",
+     "type": "Long",
+     "default": 1000000,
+     "value": 1000000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "counter.rotation.interval.ms",
+     "name": "Counter Rotation Interval (ms)",
+     "description": "Rotate high-volume API counters into persisted lifetime buckets at this interval. Set 0 to disable rotation.",
+     "type": "Long",
+     "default": 86400000,
+     "value": 86400000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "release.mode",
+     "name": "Release Mode",
+     "description": "Verified release pipeline mode. adaptive-active is the only mode; every other value resolves to it.",
+     "type": "String",
+     "default": "adaptive-active",
+     "value": "adaptive-active",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "validator.hosted.binary.upload.enabled",
+     "name": "Validator-Hosted Binary Upload Enabled",
+     "description": "Enable validator-hosted binary upload handling on write proposals.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "payload.inline.max.bytes",
+     "name": "Payload Inline Max Bytes",
+     "description": "Maximum UTF-8 payload size to retain inline in memory when queue depth is healthy.",
+     "type": "Long",
+     "default": 8192,
+     "value": 8192,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "payload.spill.soft.pending",
+     "name": "Payload Spill Soft Pending Threshold",
+     "description": "Once pending proposal count reaches this threshold, new write payloads spill to disk-only mode.",
+     "type": "Long",
+     "default": 10000,
+     "value": 10000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "payload.spill.max.bytes",
+     "name": "Payload Spill Max Bytes",
+     "description": "Maximum total bytes allowed in the payload spill store before new writes are rejected.",
+     "type": "Long",
+     "default": 2147483648,
+     "value": 2147483648,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "hard.max.pending.proposals",
+     "name": "Hard Max Pending Proposals",
+     "description": "Hard limit for pending proposals across queue stages before new writes are rejected.",
+     "type": "Long",
+     "default": 20000,
+     "value": 20000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "payload.spill.dir",
+     "name": "Payload Spill Directory",
+     "description": "Optional directory override for spilled proposal payloads. Empty uses the proposal persistence directory or an ephemeral temp directory.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "persistence.dir",
+     "name": "Persistence Directory",
+     "description": "Where the leader persists queued proposals. Empty: <store>/proposal-queue.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.config.FileStoreFlushTuningConfig",
+   "name": "Oak Chain - FileStore Flush",
+   "description": "How replicated applies are flushed to the segment store.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "flush.interval.ms",
+     "name": "Flush Interval (ms)",
+     "description": "Flush every this many ms, or after Flush Batch changes. With 0 and a batch of 1, every apply flushes synchronously.",
+     "type": "Long",
+     "default": 250,
+     "value": 250,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "flush.batch",
+     "name": "Flush Batch",
+     "description": "Flush after this many pending changes.",
+     "type": "Integer",
+     "default": 100,
+     "value": 100,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcTuningConfig",
+   "name": "Oak Chain - Segment GC",
+   "description": "Member-local online revision GC of the segment store.",
+   "file": "/tmp/osgi-config-live/validator-0/config/org.apache.jackrabbit.oak.segment.consensus.gc.RevisionGcTuningConfig.cfg.json",
+   "changed": 2,
+   "attributes": [
+    {
+     "id": "enabled",
+     "name": "Enabled",
+     "description": "False schedules nothing and pauses Oak's compaction.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "tail.interval.ms",
+     "name": "Tail Interval (ms)",
+     "description": "How often tail GC runs; at least 60000.",
+     "type": "Long",
+     "default": 86400000,
+     "value": 3600000,
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "full.interval.ms",
+     "name": "Full Interval (ms)",
+     "description": "How often full GC runs; at least 60000, rounded to a whole number of tail intervals.",
+     "type": "Long",
+     "default": 604800000,
+     "value": 7200000,
+     "source": "file",
+     "changed": true
+    },
+    {
+     "id": "retained.generations",
+     "name": "Retained Generations",
+     "description": "GC generations cleanup keeps; at least 2. Sets how long remote readers can read an old head.",
+     "type": "Integer",
+     "default": 2,
+     "value": 2,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "force.timeout.seconds",
+     "name": "Force Timeout (s)",
+     "description": "How long Oak may block writers to finish a compaction; 0 never forces.",
+     "type": "Integer",
+     "default": 0,
+     "value": 0,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "estimation.size.delta.bytes",
+     "name": "Estimation Size Delta (bytes)",
+     "description": "A run compacts only when the store grew by more than this since the last full GC; 0 always compacts.",
+     "type": "Long",
+     "default": 1073741824,
+     "value": 1073741824,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "memory.threshold.percent",
+     "name": "Memory Threshold (%)",
+     "description": "Compaction stops when free heap drops below this; 0 turns the check off.",
+     "type": "Integer",
+     "default": 15,
+     "value": 15,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.binarygc.BinaryGcTuningConfig",
+   "name": "Oak Chain - Binary GC",
+   "description": "Mark and release of unreferenced binaries. Every validator applies replicated releases regardless.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "enabled",
+     "name": "Enabled",
+     "description": "As leader, mark and propose releases; delete the records this member releases.",
+     "type": "Boolean",
+     "default": true,
+     "value": true,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "interval.ms",
+     "name": "Interval (ms)",
+     "description": "Time between marks; the first runs at most ten minutes after start.",
+     "type": "Long",
+     "default": 86400000,
+     "value": 86400000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "grace.ms",
+     "name": "Grace (ms)",
+     "description": "How long ago a binary must last have been referenced, and its record modified, before it is released. Keep it above the longest a write may wait between upload and commit.",
+     "type": "Long",
+     "default": 86400000,
+     "value": 86400000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "delete.delay.ms",
+     "name": "Delete Delay (ms)",
+     "description": "How long a member waits after applying a release before deleting the records.",
+     "type": "Long",
+     "default": 600000,
+     "value": 600000,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingTuningConfig",
+   "name": "Oak Chain - Sharding",
+   "description": "Static wallet-prefix sharding across clusters. A committed federation directory replaces the routes.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "enabled",
+     "name": "Enabled",
+     "description": "Route wallet prefixes between clusters.",
+     "type": "Boolean",
+     "default": false,
+     "value": false,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "local.prefixes",
+     "name": "Local Prefixes",
+     "description": "Comma-separated wallet prefix ranges this cluster owns, e.g. 00-7f.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "remote.routes",
+     "name": "Remote Routes",
+     "description": "Semicolon-separated <range>=<validator URL> routes to the clusters owning other prefixes, e.g. 80-ff=http://host:8090.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    }
+   ]
+  },
+  {
+   "pid": "org.apache.jackrabbit.oak.segment.consensus.federation.FederationTuningConfig",
+   "name": "Oak Chain - Federation",
+   "description": "Enterprise charter and federation directory. Every member of an enterprise cluster needs the same values.",
+   "changed": 0,
+   "attributes": [
+    {
+     "id": "enterprise.id",
+     "name": "Enterprise ID",
+     "description": "0x-prefixed 32-byte enterprise id. Empty: this cluster is not federated.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "mode",
+     "name": "Mode",
+     "description": "mock, local, sepolia or mainnet. Empty: the payment mode.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "chain.id",
+     "name": "Chain ID",
+     "description": "-1: the mode's chain id (mock 0, local 31337, sepolia 11155111, mainnet 1).",
+     "type": "Long",
+     "default": -1,
+     "value": -1,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "registry",
+     "name": "Registry",
+     "description": "EnterpriseRegistry address, or static (mock and local only). Empty: static in mock and local mode.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "rpc.url",
+     "name": "RPC URL",
+     "description": "RPC endpoint of the registry. Empty: the payment RPC URL.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "registry.codehash",
+     "name": "Registry Code Hash",
+     "description": "keccak256 of the registry's runtime code; required on mainnet.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "directory.file",
+     "name": "Directory File",
+     "description": "Static directory JSON (directoryEpoch, entries) for a static registry. Empty: none.",
+     "type": "String",
+     "default": "",
+     "value": "",
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "poll.ms",
+     "name": "Poll Interval (ms)",
+     "description": "How often the directory is checked; at least 1000.",
+     "type": "Long",
+     "default": 10000,
+     "value": 10000,
+     "source": "default",
+     "changed": false
+    }
+   ]
+  }
+ ],
+ "jvm": {
+  "properties": {
+   "aeron.dir": "/tmp/osgi-config-live/aeron",
+   "java.io.tmpdir": "/tmp/",
+   "java.version": "21.0.5",
+   "java.version.date": "2024-10-15",
+   "oak.log.console.enabled": "true",
+   "oak.log.dir": "/tmp/osgi-config-live/logs",
+   "oak.log.file": "validator.log",
+   "oak.log.level": "INFO",
+   "oak.log.maxFileSize": "10MB",
+   "oak.log.maxHistoryDays": "14",
+   "oak.log.totalSizeCap": "10GB",
+   "oak.validator.port": "18390",
+   "oak.validator.store": "/tmp/osgi-config-live/validator-0",
+   "user.dir": "/tmp/osgi-config-live"
+  },
+  "inputArguments": [
+   "-Xmx1g",
+   "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED",
+   "-Daeron.dir=/tmp/osgi-config-live/aeron"
+  ]
+ }
+}

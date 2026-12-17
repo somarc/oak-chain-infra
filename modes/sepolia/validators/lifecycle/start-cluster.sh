@@ -81,15 +81,14 @@ Environment:
                              Cloudflare R2, S3-compatible) or azure, with its settings
                              (OAK_BLOB_AWS_* / OAK_BLOB_AZURE_*). Secrets come from your shell environment only;
                              see ../../../mock/validators/lifecycle/lib/blob-storage.sh
-  OAK_PROPOSAL_BATCH_MAX                Queue sender batch max (OSGi cfg + optional JVM fallback)
-  OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE  Finalization chunk size (OSGi cfg + optional JVM fallback)
+  OAK_PROPOSAL_BATCH_MAX                Queue sender batch max
+  OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE  Finalization chunk size
   OAK_PROPOSAL_FINALIZATION_CHUNK_DELAY_MS Delay between finalization chunks in ms (default 0)
-  OAK_PROPOSAL_PERSISTENCE_ENABLED      true|false queue durability persistence (OSGi cfg + optional JVM fallback)
-  OAK_PROPOSAL_PERSISTENCE_FLUSH_MS     Proposal queue persistence flush interval ms (OSGi cfg + optional JVM fallback)
-  OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH  Proposal queue persistence flush batch size (OSGi cfg + optional JVM fallback)
-  OAK_CONSENSUS_MAX_PENDING_MESSAGES    Backpressure pending cap (OSGi cfg + optional JVM fallback)
-  OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS Backpressure timeout ms (OSGi cfg + optional JVM fallback)
-  OAK_QUEUE_TUNING_SYSTEM_PROP_FALLBACK true|false (default true). Keep JVM -D fallback while validating OSGi pickup.
+  OAK_PROPOSAL_PERSISTENCE_ENABLED      true|false queue durability persistence
+  OAK_PROPOSAL_PERSISTENCE_FLUSH_MS     Proposal queue persistence flush interval ms
+  OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH  Proposal queue persistence flush batch size
+  OAK_CONSENSUS_MAX_PENDING_MESSAGES    Backpressure pending cap
+  OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS Backpressure timeout ms
   MODE_CONFIG_FILE                      Sepolia mode env file (default: $MODE_CONFIG_FILE)
   AERON_RAMDISK_ROOT                    Optional ramdisk root for derived Aeron dirs (example: /Volumes/OakAeron)
 EOF

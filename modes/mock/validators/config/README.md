@@ -6,7 +6,8 @@ Environment templates used by mock-mode validator lifecycle scripts.
 - `3x2-common.env`: shared 3x2 defaults for both clusters
 - `3x2-cluster-a.env`: dual-cluster topology config for cluster A
 - `3x2-cluster-b.env`: dual-cluster topology config for cluster B
-- every `3x2`/`3x3`/`5x3`/`5x3x3` cluster file maps `CLUSTER_<A|B|C>_BLOB_AWS_BUCKET` /
+- every `3x2`/`3x3`/`5x3`/`5x3x3` cluster file sets its shard map as `OAK_SHARDING_LOCAL_PREFIXES` /
+  `OAK_SHARDING_REMOTE_ROUTES`, empties `EXTRA_JAVA_OPTS` (JVM options only), and maps `CLUSTER_<A|B|C>_BLOB_AWS_BUCKET` /
   `CLUSTER_<A|B|C>_BLOB_AZURE_CONTAINER` onto `OAK_BLOB_AWS_BUCKET` / `OAK_BLOB_AZURE_CONTAINER`
   (falling back to your shell's value); `start-3x3.sh` / `start-3x2.sh` refuse two clusters on one store
 - `fed-3x2-common.env`: enterprise-federation 3x2 defaults: federation root `$FED_3X2_ROOT` (default `$HOME/oak-chain-federation/3x2`; sourcing fails for any root at, under or above `$HOME/oak-chain`), shared directory file, enterprise ids
@@ -19,9 +20,11 @@ No file here holds blob storage credentials or picks the backend: without `OAK_B
 uses the file store under its runtime root; a cloud backend and its secrets come from your shell (see
 `../README.md`, "Blob storage").
 
-The federation packs carry `-Doak.federation.*` flags (mode `mock`, registry `static`, the shared
-directory file, `pollMs` 2000) and no `oak.sharding.*` routes: the committed directory decides
-ownership and mounts. Their ports avoid the long-lived cluster (8090-8095, 8787, 9000-9206), the
+The federation packs set `OAK_FEDERATION_*` (mode `mock`, registry `static`, the shared directory
+file, poll 2000 ms, each cluster's enterprise id) and unset `OAK_SHARDING_*` and `OAK_GC_*`: the
+committed directory decides ownership and mounts, and only `FED_3X2_B_GC` changes cluster B's GC. The
+launcher writes these variables into each member's configuration (`src/validator-config.mjs`;
+`../README.md`, "Validator configuration"). Their ports avoid the long-lived cluster (8090-8095, 8787, 9000-9206), the
 3x2 sharding pack and 8080/8081/8088/8099, but reuse cluster C's ports in the
 3x3 and 5x3x3 packs (8290, 9800): do not run them together (start-fed-3x2.sh refuses ports held by
 another root).

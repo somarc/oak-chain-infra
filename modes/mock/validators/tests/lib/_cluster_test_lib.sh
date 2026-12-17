@@ -300,8 +300,8 @@ sharding_local_prefix_range() {
 import os
 import re
 
-opts = os.environ.get("EXTRA_JAVA_OPTS", "")
-match = re.search(r"-Doak\.sharding\.local\.prefixes=([0-9a-fA-F]{2})(?:-([0-9a-fA-F]{2}))?", opts)
+prefixes = os.environ.get("OAK_SHARDING_LOCAL_PREFIXES", "").strip()
+match = re.match(r"([0-9a-fA-F]{2})(?:-([0-9a-fA-F]{2}))?", prefixes)
 if match:
     start = match.group(1).lower()
     end = (match.group(2) or match.group(1)).lower()
@@ -315,7 +315,7 @@ wallet_for_prefix_decimal() {
   test_wallet_for_prefix "$(printf '%02x' "$prefix_decimal")"
 }
 
-# A held test wallet for this cluster's shard: inside -Doak.sharding.local.prefixes when set
+# A held test wallet for this cluster's shard: inside OAK_SHARDING_LOCAL_PREFIXES when set
 # (start + offset), otherwise the test key with the default wallet's first byte (see
 # modes/mock/lib/oak-tx.sh test_wallet_for_address).
 resolve_wallet_for_local_shard() {

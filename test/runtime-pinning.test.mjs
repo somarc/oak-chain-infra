@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,25 +52,59 @@ async function fixture() {
   return { dir, env, jar, javaArgs, jdk, pathJava };
 }
 
-test('run-validator-node.sh runs the pinned JDK and passes the ingress mode; refuses bad values', async () => {
+const AERON_PID = 'org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig';
+
+test('run-validator-node.sh runs the pinned JDK and writes the ingress mode into the config; refuses bad values', async () => {
   const { dir, env, javaArgs, jdk, pathJava } = await fixture();
   try {
     const run = (extra) => spawnSync('bash', [launcher, '0'], { encoding: 'utf8', env: env(extra), timeout: 20_000 });
+    const configDir = path.join(dir, 'root/validator-0/config');
+    const aeron = async () => JSON.parse(await readFile(path.join(configDir, `${AERON_PID}.cfg.json`), 'utf8'));
+    // The unread queue cfg the previous launcher wrote: replaced, not kept beside the new files.
+    await mkdir(configDir, { recursive: true });
+    await writeFile(path.join(configDir, 'org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningService.cfg'), 'max_message_batch=25\n');
 
     const pinned = run({ OAK_CONSENSUS_INGRESS_AUTH: 'ml-dsa-65', OAK_JAVA_HOME: jdk });
     assert.equal(pinned.status, 0, pinned.stdout + pinned.stderr);
     assert.ok(pinned.stdout.includes(`Java: 27.0.1.1 (${jdk})`), pinned.stdout);
     assert.match(pinned.stdout, /Ingress Auth: ML-DSA-65/);
+    assert.ok(pinned.stdout.includes(`Config Dir: ${configDir}`), pinned.stdout);
     let args = await javaArgs();
     assert.equal(args[0], path.join(jdk, 'bin/java'), 'the pinned JDK runs, not the java on PATH');
-    assert.ok(args.includes('-Doak.consensus.ingressAuth=ml-dsa-65'));
+    assert.equal((await aeron()).ingressAuth, 'ml-dsa-65');
+    assert.equal(args[args.indexOf('--config') + 1], configDir, 'the validator reads the directory the launcher wrote');
+    assert.deepEqual(args.filter((arg) => arg.startsWith('-D')).map((arg) => arg.split('=')[0]), ['-Daeron.dir', '-Daeron.rcv.initial.window.length'],
+      'only JVM and Aeron options stay on the command line');
+    assert.deepEqual(await aeron(), {
+      basePort: 9000, clusterEnvironment: 'test', enabled: true, hostnames: ['localhost', 'localhost', 'localhost'], ingressAuth: 'ml-dsa-65',
+      maxConcurrentSessions: 32, nodeId: 0, peerProbeMode: 'http', peerUrls: ['http://localhost:8092', 'http://localhost:8094'],
+      selfUrl: 'http://localhost:8090', sessionTimeoutSeconds: 30, socketReceiveBufferBytes: 1048576, socketSendBufferBytes: 1048576,
+    });
+    const files = (await readdir(configDir)).sort();
+    assert.ok(files.every((name) => name.endsWith('.cfg.json')), `no stale .cfg left: ${files.join(', ')}`);
+    const queue = JSON.parse(await readFile(path.join(configDir, 'org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningConfig.cfg.json'), 'utf8'));
+    assert.equal(queue['max.message.batch'], 25);
+    const token = JSON.parse(await readFile(path.join(configDir, 'org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig.cfg.json'), 'utf8'));
+    assert.deepEqual(token, { 'auth.token': '$[env:OAK_VALIDATOR_AUTH_TOKEN]' }, 'the token only as a reference');
 
     const unpinned = run({});
     assert.equal(unpinned.status, 0, unpinned.stdout + unpinned.stderr);
     assert.match(unpinned.stdout, /Java: java on PATH/);
     args = await javaArgs();
     assert.equal(args[0], path.join(pathJava, 'java'));
-    assert.equal(args.some((arg) => arg.startsWith('-Doak.consensus.ingressAuth')), false, 'ingress off adds no flag');
+    assert.equal((await aeron()).ingressAuth, undefined, 'ingress off: the validator default, nothing written');
+
+    const sharded = run({ OAK_SHARDING_LOCAL_PREFIXES: '00-7f', OAK_SHARDING_REMOTE_ROUTES: '80-ff=http://127.0.0.1:8190', EXTRA_JAVA_OPTS: '-Xmx1g' });
+    assert.equal(sharded.status, 0, sharded.stdout + sharded.stderr);
+    assert.ok((await javaArgs()).includes('-Xmx1g'), 'EXTRA_JAVA_OPTS still reaches the JVM');
+    const sharding = JSON.parse(await readFile(path.join(configDir, 'org.apache.jackrabbit.oak.segment.consensus.sharding.ShardingTuningConfig.cfg.json'), 'utf8'));
+    assert.deepEqual(sharding, { enabled: true, 'local.prefixes': '00-7f', 'remote.routes': '80-ff=http://127.0.0.1:8190' });
+
+    await rm(path.join(dir, 'java-args.txt'), { force: true });
+    const legacy = run({ EXTRA_JAVA_OPTS: '-Xmx1g -Doak.sharding.local.prefixes=00-7f -Doak.gc.backoff=0' });
+    assert.equal(legacy.status, 1, 'a validator -D option is refused, not silently ignored');
+    assert.match(legacy.stderr, /-Doak\.sharding\.local\.prefixes: export OAK_SHARDING_LOCAL_PREFIXES instead/);
+    await assert.rejects(readFile(path.join(dir, 'java-args.txt')), 'java never ran');
 
     const noJdk = run({ OAK_JAVA_HOME: path.join(dir, 'no-such-jdk') });
     assert.equal(noJdk.status, 1);
@@ -204,10 +238,13 @@ test('start-services.sh starts only what is asked and rejects unknown options', 
 test('start-cluster.sh records the JDK, refuses a bad one, and starts the services under its own runtime root', { timeout: 60_000 }, async () => {
   const { dir, env } = await fixture();
   try {
-    const tree = path.join(dir, 'tree');
+    const tree = path.join(dir, 'tree/modes/mock/validators');
     for (const sub of ['lifecycle', 'debug', 'monitoring']) {
       await cp(path.join(repoRoot, 'modes/mock/validators', sub), path.join(tree, sub), { recursive: true });
     }
+    // start-cluster.sh checks EXTRA_JAVA_OPTS with the repo's validator config writer (../../../../src from lifecycle/).
+    await mkdir(path.join(dir, 'tree/src'), { recursive: true });
+    await cp(path.join(repoRoot, 'src/validator-config.mjs'), path.join(dir, 'tree/src/validator-config.mjs'));
     await executable(path.join(tree, 'debug/run-validator-node.sh'), '#!/bin/bash\nexit 0\n');
     const services = path.join(dir, 'services.txt');
     await executable(path.join(tree, 'lifecycle/start-services.sh'),
@@ -235,13 +272,23 @@ test('start-cluster.sh records the JDK, refuses a bad one, and starts the servic
     assert.equal(bad.code, 1, bad.output);
     assert.match(bad.output, /OAK_JAVA_HOME has no bin\/java/);
     await assert.rejects(readFile(services), 'nothing was started');
+    const legacy = await start({ OAK_JAVA_HOME: jdk, EXTRA_JAVA_OPTS: '-Doak.federation.mode=mock -Doak.gc.binary.grace.ms=1' });
+    assert.equal(legacy.code, 1, legacy.output);
+    assert.match(legacy.output, /-Doak\.federation\.mode: export OAK_FEDERATION_MODE instead/);
+    assert.match(legacy.output, /-Doak\.gc\.binary\.grace\.ms: export OAK_GC_BINARY_GRACE_MS instead/);
+    await assert.rejects(readFile(services), 'refused before anything was started');
 
-    const good = await start({ OAK_JAVA_HOME: jdk });
+    const good = await start({ OAK_JAVA_HOME: jdk, EXTRA_JAVA_OPTS: '-Doak.gc.backoff=0', OAK_GC_TAIL_INTERVAL_MS: '60000',
+      OAK_SHARDING_LOCAL_PREFIXES: '00-7f', OAK_SHARDING_REMOTE_ROUTES: '80-ff=http://127.0.0.1:8190;ab-ff=http://127.0.0.1:8290' });
     assert.equal(good.code, 0, good.output);
     assert.match(good.output, /• Java: 27\.0\.1\.1 /);
     const record = (await readFile(path.join(root, 'pids/cluster-launch.env'), 'utf8')).split('\n');
     assert.ok(record.includes(`OAK_JAVA_HOME=${jdk}`), record.join('\n'));
     assert.ok(record.includes('OAK_CONSENSUS_INGRESS_AUTH=off'), record.join('\n'));
+    for (const line of ['EXTRA_JAVA_OPTS=-Doak.gc.backoff=0', 'OAK_GC_TAIL_INTERVAL_MS=60000', 'OAK_GC_FULL_INTERVAL_MS=', 'OAK_SHARDING_LOCAL_PREFIXES=00-7f',
+      'OAK_SHARDING_REMOTE_ROUTES=80-ff=http://127.0.0.1:8190;ab-ff=http://127.0.0.1:8290', 'OAK_FEDERATION_ENTERPRISE_ID=']) {
+      assert.ok(record.includes(line), `${line} recorded:\n${record.join('\n')}`);
+    }
     assert.equal((await readFile(services, 'utf8')).trim(), `${root}|${root}/pids|${root}/logs|--no-caffeinate`,
       'the services watch this runtime root, not ~/oak-chain');
   } finally {

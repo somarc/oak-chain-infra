@@ -40,11 +40,12 @@ Environment:
                      Required with aws/azure: each cluster's own bucket/container, distinct from each other and from
                      your shell's OAK_BLOB_AWS_BUCKET / OAK_BLOB_AZURE_CONTAINER.
   FED_3X2_ROOT       Federation root (default: \$HOME/$FED_3X2_DEFAULT_ROOT_SUFFIX). Never at or under \$HOME/oak-chain.
-  FED_3X2_B_GC_JAVA_OPTS
-                     Optional GC overrides for cluster B only, appended to its EXTRA_JAVA_OPTS (and so to its
-                     launch record). "test" = the federation-3x2-gc.sh profile:
-                     $FED_3X2_GC_TEST_JAVA_OPTS
-                     Otherwise explicit -Doak.gc.<name>=<value> options. Cluster A keeps the runtime defaults.
+  FED_3X2_B_GC       Optional GC settings for cluster B only, written to its members' config and its launch
+                     record. "test" = the federation-3x2-gc.sh profile:
+                     $FED_3X2_GC_TEST_PROFILE
+                     plus the JVM option $FED_3X2_GC_TEST_JAVA_OPTS (Oak's own, in EXTRA_JAVA_OPTS).
+                     Otherwise explicit OAK_GC_<NAME>=<value> settings (and -Doak.gc.backoff=<value>).
+                     Cluster A keeps the runtime defaults.
 EOF
 }
 
@@ -100,11 +101,12 @@ B_FACTS="$(cluster_facts b)"
 IFS='|' read -r FED_ROOT A_ROOT A_SIZE A_HTTP A_STEP A_AERON A_OPS <<<"$A_FACTS"
 IFS='|' read -r _ B_ROOT B_SIZE B_HTTP B_STEP B_AERON B_OPS <<<"$B_FACTS"
 
-B_GC_OPTS="$(fed_3x2_gc_java_opts "${FED_3X2_B_GC_JAVA_OPTS:-}")"
-if [ -n "$B_GC_OPTS" ]; then
-  echo "• Cluster B GC overrides (FED_3X2_B_GC_JAVA_OPTS): $B_GC_OPTS"
+fed_3x2_refuse_old_gc_variable
+B_GC_SETTINGS="$(fed_3x2_gc_settings "${FED_3X2_B_GC:-}")"
+if [ -n "$B_GC_SETTINGS" ]; then
+  echo "• Cluster B GC overrides (FED_3X2_B_GC): $B_GC_SETTINGS"
 else
-  echo "• Cluster B GC: runtime defaults (FED_3X2_B_GC_JAVA_OPTS unset)"
+  echo "• Cluster B GC: runtime defaults (FED_3X2_B_GC unset)"
 fi
 echo "• Cluster A GC: runtime defaults"
 
@@ -156,6 +158,6 @@ echo ""
 echo "✅ Federation 3x2 launch submitted."
 echo "   root:      $FED_ROOT"
 echo "   jar:       $OAK_CONSENSUS_JAR (sha256 $JAR_SHA256)"
-echo "   B GC opts: ${B_GC_OPTS:-runtime defaults}"
+echo "   B GC:      ${B_GC_SETTINGS:-runtime defaults}"
 echo "   directory: $DIRECTORY_FILE (written by tests/routing/federation-3x2-smoke.sh)"
 echo "   status:    $SCRIPT_DIR/status-fed-3x2.sh"

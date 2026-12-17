@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -212,6 +212,9 @@ test('start-cluster.sh records the store by name only and refuses to relaunch a 
     const tree = path.join(dir, 'modes/mock/validators');
     await mkdir(tree, { recursive: true });
     for (const sub of ['lifecycle', 'debug', 'monitoring']) await cp(path.join(validatorsDir, sub), path.join(tree, sub), { recursive: true });
+    // start-cluster.sh checks EXTRA_JAVA_OPTS with the repo's validator config writer (../../../../src from lifecycle/).
+    await mkdir(path.join(dir, 'src'), { recursive: true });
+    await cp(path.join(repoRoot, 'src/validator-config.mjs'), path.join(dir, 'src/validator-config.mjs'));
     const marker = path.join(dir, 'launched.txt');
     await writeFile(path.join(tree, 'debug/run-validator-node.sh'),
       `#!/bin/bash\necho "node=$1 path=\${OAK_BLOB_FILE_PATH:-} bucket=\${OAK_BLOB_AWS_BUCKET:-} secret=\${OAK_BLOB_AWS_SECRET_ACCESS_KEY:+set}" >> "${marker}"\n`);
@@ -323,6 +326,21 @@ for (const mode of ['mock', 'sepolia']) {
       assert.doesNotMatch(args, /-Dblobstore\.|-Dipfs\.|-Doak\.blob\./, 'no blob setting is passed as a -D option');
       assert.deepEqual((await readFile(`${argsFile}.env`, 'utf8')).trim().split('\n'),
         ['OAK_BLOB_AWS_ACCESS_KEY_ID', 'OAK_BLOB_AWS_BUCKET', 'OAK_BLOB_AWS_SECRET_ACCESS_KEY', 'OAK_BLOB_BACKEND'], 'java inherits them');
+      // The store goes into the validator's config by name; credentials only as references it resolves from that environment.
+      const configDir = mode === 'mock' ? path.join(dir, 'root/validator-0/config') : path.join(dir, 'oak-chain/validator-0/config');
+      const cfg = async (pid) => JSON.parse(await readFile(path.join(configDir, `org.apache.jackrabbit.oak.segment.${pid}.cfg.json`), 'utf8'));
+      assert.deepEqual(await cfg('consensus.config.StorageBackendTuningConfig'), {
+        'blob.aws.access.key.id': '$[env:OAK_BLOB_AWS_ACCESS_KEY_ID;default=]', 'blob.aws.bucket': 'dev', 'blob.aws.secret.access.key': '$[env:OAK_BLOB_AWS_SECRET_ACCESS_KEY;default=]',
+        'blob.backend': 'aws',
+      });
+      for (const name of await readdir(configDir)) {
+        assert.ok(!(await readFile(path.join(configDir, name), 'utf8')).includes(SECRET), `no secret in ${name}`);
+      }
+      if (mode === 'sepolia') {
+        assert.deepEqual(await cfg('consensus.config.BlockchainConfigTuningConfig'), {
+          'contract.address': '0x0000000000000000000000000000000000000001', mode: 'sepolia', 'rpc.url': '$[env:OAK_BLOCKCHAIN_RPC_URL]',
+        }, 'the RPC URL (it may carry an API key) only as a reference');
+      }
     } finally {
       await rm(dir, { force: true, recursive: true });
     }

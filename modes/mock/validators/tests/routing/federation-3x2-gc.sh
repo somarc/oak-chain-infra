@@ -3,7 +3,7 @@
 #
 # Run it after federation-3x2-smoke.sh (directory committed, B owns nsB1), with cluster B launched with
 # the GC test profile and cluster A on the defaults:
-#   FED_3X2_B_GC_JAVA_OPTS=test OAK_CONSENSUS_JAR=... lifecycle/start-fed-3x2.sh --fresh
+#   FED_3X2_B_GC=test OAK_CONSENSUS_JAR=... lifecycle/start-fed-3x2.sh --fresh
 # It never starts, stops or signals anything. It writes control messages, bulk messages (~3 MB) and
 # validator-hosted binaries into nsB1, starts a continuous reader on cluster A (through its mount of B),
 # deletes all but the control content, waits for two completed full GC runs on every B member and for

@@ -109,20 +109,29 @@ Environment:
   AERON_DIR_BASE             Base Aeron directory path for per-node MediaDriver dirs (default: $CLUSTER_RUNTIME_ROOT/validator-N/aeron-media)
   AERON_RAMDISK_ROOT         Optional ramdisk root for derived Aeron dirs (example: /Volumes/OakAeron)
   AERON_GLOBAL_TMP_CLEANUP   true|false aggressive global /tmp Aeron cleanup (default: $AERON_GLOBAL_TMP_CLEANUP)
-  OAK_PROPOSAL_BATCH_MAX                Queue sender batch max (OSGi cfg + optional JVM fallback)
-  OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE  Finalization chunk size (OSGi cfg + optional JVM fallback)
+  OAK_PROPOSAL_BATCH_MAX                Queue sender batch max
+  OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE  Finalization chunk size
   OAK_PROPOSAL_FINALIZATION_CHUNK_DELAY_MS Delay between finalization chunks in ms (default 0)
-  OAK_PROPOSAL_PERSISTENCE_ENABLED      true|false queue durability persistence (OSGi cfg + optional JVM fallback)
-  OAK_PROPOSAL_PERSISTENCE_FLUSH_MS     Proposal queue persistence flush interval ms (OSGi cfg + optional JVM fallback)
-  OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH  Proposal queue persistence flush batch size (OSGi cfg + optional JVM fallback)
-  OAK_CONSENSUS_MAX_PENDING_MESSAGES    Backpressure pending cap (OSGi cfg + optional JVM fallback)
-  OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS Backpressure timeout ms (OSGi cfg + optional JVM fallback)
-  OAK_QUEUE_TUNING_SYSTEM_PROP_FALLBACK true|false (default true). Keep JVM -D fallback while validating OSGi pickup.
+  OAK_PROPOSAL_PERSISTENCE_ENABLED      true|false queue durability persistence
+  OAK_PROPOSAL_PERSISTENCE_FLUSH_MS     Proposal queue persistence flush interval ms
+  OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH  Proposal queue persistence flush batch size
+  OAK_CONSENSUS_MAX_PENDING_MESSAGES    Backpressure pending cap
+  OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS Backpressure timeout ms
   OAK_RATE_LIMIT_ENABLED                true|false HTTP rate limiting (default false in mock mode).
   OAK_CONSENSUS_JAR                     Absolute path of the consensus jar every member runs (default: workspace search).
   OAK_JAVA_HOME                         JDK every member runs (default: the java on PATH); recorded, so member restarts reuse it.
   OAK_CONSENSUS_INGRESS_AUTH            off (default) or ml-dsa-65: Aeron ingress admits only members proving their ML-DSA-65
                                         identity; missing identities and the trusted keys file are created from the jar.
+  OAK_SHARDING_LOCAL_PREFIXES / OAK_SHARDING_REMOTE_ROUTES   Wallet prefixes this cluster owns (turns sharding on) and
+                                        the routes to the others (the multi-cluster config packs set them)
+  OAK_FEDERATION_ENTERPRISE_ID / _MODE / _REGISTRY / _DIRECTORY_FILE / _POLL_MS / _RPC_URL   Enterprise federation
+  OAK_GC_ENABLED / _TAIL_INTERVAL_MS / _FULL_INTERVAL_MS / _RETAINED_GENERATIONS / _FORCE_TIMEOUT_SECONDS /
+  OAK_GC_ESTIMATION_SIZE_DELTA_BYTES / _MEMORY_THRESHOLD_PERCENT   Segment GC of every member
+  OAK_GC_BINARY_ENABLED / _INTERVAL_MS / _GRACE_MS / _DELETE_DELAY_MS   Binary GC of every member
+  EXTRA_JAVA_OPTS                       JVM options only (heap, aeron.*, oak.log.*, oak.gc.backoff, JDWP). Validator
+                                        settings are written to each member's <store>/config (src/validator-config.mjs);
+                                        a validator -D option here is refused. Sharding, federation and GC variables and
+                                        EXTRA_JAVA_OPTS are recorded, so member restarts reuse them.
 EOF
 }
 
@@ -182,6 +191,12 @@ if ! oak_auth_ensure || ! oak_auth_refuse_token_java_opts "${EXTRA_JAVA_OPTS:-}"
   exit 1
 fi
 echo "• Validator auth: token from $(oak_auth_describe)"
+
+# Validator settings are no longer -D options: refuse EXTRA_JAVA_OPTS that carries one before anything is
+# stopped or launched, naming the variable to use instead (src/validator-config.mjs).
+if ! node "$SCRIPT_DIR/../../../../src/validator-config.mjs" check-java-opts "${EXTRA_JAVA_OPTS:-}"; then
+  exit 1
+fi
 
 # The validator stores of this root reference blobs in the store the cluster was launched with
 # (its launch record). Refuse to relaunch them against another bucket/container: their binaries
@@ -694,8 +709,8 @@ fi
 
 # Membership-critical launch settings, read by member.sh (and the mock console) so a member
 # restarted on its own rejoins with exactly the membership its peers were launched with.
-# EXTRA_JAVA_OPTS carries the sharding flags of multi-cluster topologies; without it a
-# restarted member would come back unsharded. Format: lib/launch-record.sh.
+# The sharding, federation and GC variables (OAK_LAUNCH_CONFIG_KEYS) and EXTRA_JAVA_OPTS go in too;
+# without them a restarted member would come back unsharded or unfederated. Format: lib/launch-record.sh.
 # The blob store and the token's source go in by name only (lib/blob-storage.sh, lib/validator-auth.sh): never a
 # key, connection string or token.
 write_launch_record() {
@@ -706,6 +721,7 @@ write_launch_record() {
   done <<EOF
 $(oak_blob_record_pairs)
 $(oak_auth_record_pairs)
+$(oak_launch_record_config_pairs)
 EOF
   oak_launch_record_write "$PID_DIR/cluster-launch.env" \
     "OAK_CLUSTER_NAME=$CLUSTER_NAME" \

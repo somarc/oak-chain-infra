@@ -267,10 +267,11 @@ Note: by default this script disables the validator watchdog for controlled rest
 - Writes are atomic snapshot-replace via `.tmp` -> `.bin`.
 - On restart, non-terminal proposals are restored into `unverifiedQueue`.
 
-Current tuning knobs (already configurable):
+Current tuning knobs (properties of `…consensus.queue.ProposalQueueTuningConfig` in the validator's
+`--config` files; the launchers set them from `OAK_PROPOSAL_PERSISTENCE_FLUSH_MS` / `_FLUSH_BATCH`):
 
-- `oak.proposal.persistence.flush.ms` (default `250`)
-- `oak.proposal.persistence.flush.batch` (default `100`)
+- `persistence.flush.interval.ms` (validator default `250`; mock launcher default `1000`)
+- `persistence.flush.batch` (validator default `100`; mock launcher default `500`)
 
 Important:
 

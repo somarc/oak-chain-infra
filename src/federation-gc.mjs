@@ -1,7 +1,7 @@
 // Enterprise-federation 3x2 GC scenario (modes/mock/validators/tests/routing/federation-3x2-gc.sh).
 //
 // Runs against the clusters as the smoke leaves them (directory committed, B owns nsB1, A mounts B)
-// with cluster B launched with the GC test profile (FED_3X2_B_GC_JAVA_OPTS=test, lib/fed-3x2.sh) and
+// with cluster B launched with the GC test profile (FED_3X2_B_GC=test, lib/fed-3x2.sh) and
 // cluster A on the runtime defaults. It never starts, stops or signals anything.
 //
 //   G0 preflight   six members up, one jar, B's launch record carries the GC test profile and A's no
@@ -33,16 +33,18 @@ import { compareAcrossNodes, compareExpected, readEverywhere, waitAbsentEverywhe
 import { Abort, STATUS, configFromEnv, createFederationSession, namespaceRoot } from './federation-session.mjs';
 import { buildDelete, buildWrite } from './tx.mjs';
 
-// Mirrors FED_3X2_GC_TEST_JAVA_OPTS in modes/mock/validators/lifecycle/lib/fed-3x2.sh.
+// Mirrors FED_3X2_GC_TEST_PROFILE in modes/mock/validators/lifecycle/lib/fed-3x2.sh: variables the launcher writes
+// into each B member's config, recorded in B's launch record.
 export const GC_TEST_PROFILE = Object.freeze({
-  'oak.gc.tail.interval.ms': '60000',
-  'oak.gc.full.interval.ms': '120000',
-  'oak.gc.backoff': '0',
-  'oak.gc.estimation.size.delta.bytes': '0',
-  'oak.gc.binary.interval.ms': '60000',
-  'oak.gc.binary.grace.ms': '60000',
-  'oak.gc.binary.delete.delay.ms': '30000',
+  OAK_GC_TAIL_INTERVAL_MS: '60000',
+  OAK_GC_FULL_INTERVAL_MS: '120000',
+  OAK_GC_ESTIMATION_SIZE_DELTA_BYTES: '0',
+  OAK_GC_BINARY_INTERVAL_MS: '60000',
+  OAK_GC_BINARY_GRACE_MS: '60000',
+  OAK_GC_BINARY_DELETE_DELAY_MS: '30000',
 });
+// Mirrors FED_3X2_GC_TEST_JAVA_OPTS: Oak's own JVM option, in B's recorded EXTRA_JAVA_OPTS.
+export const GC_TEST_JAVA_OPTS = Object.freeze({ 'oak.gc.backoff': '0' });
 
 // Runtime defaults (somarc/jackrabbit-oak feature/consensus-gc-safety) cluster A must keep.
 export const GC_RUNTIME_DEFAULTS = Object.freeze({ binaryIntervalMs: 86_400_000, fullIntervalMs: 604_800_000, tailIntervalMs: 86_400_000 });
@@ -77,13 +79,22 @@ export function parseJavaOpts(text) {
   return props;
 }
 
-// Which profile entries the launch options miss or set differently; [] when the profile is in force.
-export function gcProfileMismatches(javaOpts, profile = GC_TEST_PROFILE) {
-  const props = parseJavaOpts(javaOpts);
-  return Object.entries(profile).filter(([key, value]) => props[key] !== value).map(([key, value]) => ({ expected: value, key, observed: props[key] ?? null }));
+// Which profile entries a launch record misses or sets differently; [] when the profile is in force.
+export function gcProfileMismatches(record, profile = GC_TEST_PROFILE, javaOpts = GC_TEST_JAVA_OPTS) {
+  const props = parseJavaOpts(record?.EXTRA_JAVA_OPTS);
+  return [
+    ...Object.entries(profile).filter(([key, value]) => (record?.[key] ?? '') !== value)
+      .map(([key, value]) => ({ expected: value, key, observed: record?.[key] || null })),
+    ...Object.entries(javaOpts).filter(([key, value]) => props[key] !== value)
+      .map(([key, value]) => ({ expected: value, key: `-D${key}`, observed: props[key] ?? null })),
+  ];
 }
 
-export const gcOptionsIn = (javaOpts) => Object.keys(parseJavaOpts(javaOpts)).filter((key) => key.startsWith('oak.gc.'));
+// The GC settings a launch record carries: OAK_GC_* variables with a value and -Doak.gc.* JVM options.
+export const gcSettingsIn = (record) => [
+  ...Object.keys(record ?? {}).filter((key) => key.startsWith('OAK_GC_') && record[key]),
+  ...Object.keys(parseJavaOpts(record?.EXTRA_JAVA_OPTS)).filter((key) => key.startsWith('oak.gc.')).map((key) => `-D${key}`),
+];
 
 // Shape problems of a GET /v1/gc/status body; [] when it has the segment block (and a binary block or null).
 export function gcStatusProblems(body) {
@@ -107,15 +118,15 @@ export function gcTestSettingsProblems(body) {
   const problems = [];
   const want = (label, observed, expected) => { if (observed !== expected) problems.push(`${label}=${observed} (want ${expected})`); };
   want('segment.enabled', s.enabled, true);
-  want('segment.tailIntervalMs', s.tailIntervalMs, Number(GC_TEST_PROFILE['oak.gc.tail.interval.ms']));
-  want('segment.fullIntervalMs', s.fullIntervalMs, Number(GC_TEST_PROFILE['oak.gc.full.interval.ms']));
-  want('segment.estimationSizeDeltaBytes', s.estimationSizeDeltaBytes, Number(GC_TEST_PROFILE['oak.gc.estimation.size.delta.bytes']));
+  want('segment.tailIntervalMs', s.tailIntervalMs, Number(GC_TEST_PROFILE.OAK_GC_TAIL_INTERVAL_MS));
+  want('segment.fullIntervalMs', s.fullIntervalMs, Number(GC_TEST_PROFILE.OAK_GC_FULL_INTERVAL_MS));
+  want('segment.estimationSizeDeltaBytes', s.estimationSizeDeltaBytes, Number(GC_TEST_PROFILE.OAK_GC_ESTIMATION_SIZE_DELTA_BYTES));
   if (!b) problems.push('binary GC disabled (binary: null)');
   else {
     want('binary.enabled', b.enabled, true);
-    want('binary.intervalMs', b.intervalMs, Number(GC_TEST_PROFILE['oak.gc.binary.interval.ms']));
-    want('binary.graceMs', b.graceMs, Number(GC_TEST_PROFILE['oak.gc.binary.grace.ms']));
-    want('binary.deleteDelayMs', b.deleteDelayMs, Number(GC_TEST_PROFILE['oak.gc.binary.delete.delay.ms']));
+    want('binary.intervalMs', b.intervalMs, Number(GC_TEST_PROFILE.OAK_GC_BINARY_INTERVAL_MS));
+    want('binary.graceMs', b.graceMs, Number(GC_TEST_PROFILE.OAK_GC_BINARY_GRACE_MS));
+    want('binary.deleteDelayMs', b.deleteDelayMs, Number(GC_TEST_PROFILE.OAK_GC_BINARY_DELETE_DELAY_MS));
   }
   return problems;
 }
@@ -400,14 +411,14 @@ export async function runFederationGc(config, deps = {}) {
     assert('same-jar', { expected: 'both launch records pin one OAK_CONSENSUS_JAR sha256 (= the env jar, when given)', observed: { env: s.manifest.jar.sha256, records: jarShas }, ok: jarShas.every(Boolean) ? jarOk : null });
     if (!jarOk) throw new Abort('the clusters do not run one recorded jar');
 
-    const bOpts = B.launchRecord.EXTRA_JAVA_OPTS ?? '';
-    const mismatches = gcProfileMismatches(bOpts);
+    const hasRecord = (cluster) => Object.keys(cluster.launchRecord).length > 0;
+    const mismatches = gcProfileMismatches(B.launchRecord);
     assert('b-launched-with-gc-profile', {
-      evidence: 'manifest.json clusters[1].launchRecord', expected: GC_TEST_PROFILE,
-      note: 'launch cluster B with FED_3X2_B_GC_JAVA_OPTS=test (lifecycle/start-fed-3x2.sh)', observed: mismatches.length ? mismatches : 'all present', ok: Boolean(bOpts) && mismatches.length === 0,
+      evidence: 'manifest.json clusters[1].launchRecord', expected: { ...GC_TEST_PROFILE, EXTRA_JAVA_OPTS: Object.entries(GC_TEST_JAVA_OPTS).map(([key, value]) => `-D${key}=${value}`).join(' ') },
+      note: 'launch cluster B with FED_3X2_B_GC=test (lifecycle/start-fed-3x2.sh)', observed: mismatches.length ? mismatches : 'all present', ok: hasRecord(B) && mismatches.length === 0,
     });
-    const aGc = gcOptionsIn(A.launchRecord.EXTRA_JAVA_OPTS ?? '');
-    assert('a-launched-with-gc-defaults', { evidence: 'manifest.json clusters[0].launchRecord', expected: 'no -Doak.gc.* option in cluster A\'s EXTRA_JAVA_OPTS', observed: aGc, ok: A.launchRecord.EXTRA_JAVA_OPTS !== undefined ? aGc.length === 0 : null });
+    const aGc = gcSettingsIn(A.launchRecord);
+    assert('a-launched-with-gc-defaults', { evidence: 'manifest.json clusters[0].launchRecord', expected: 'no OAK_GC_* variable and no -Doak.gc.* option in cluster A\'s launch record', observed: aGc, ok: hasRecord(A) ? aGc.length === 0 : null });
     if (mismatches.length) throw new Abort('cluster B was not launched with the GC test profile');
 
     const statuses = {};

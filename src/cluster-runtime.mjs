@@ -6,19 +6,41 @@ import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-const INGRESS_FLAG = /(?:^|\s)-Doak\.consensus\.ingressAuth=(\S+)/;
+import { FILE_SUFFIX, PIDS } from './validator-config.mjs';
 
-/** java binary, jar and ingress-auth flag from a `ps -o command=` line of a validator. */
+/** java binary, jar and --config directory from a `ps -o command=` line of a validator. */
 export function parseCommandLine(command) {
   const text = String(command ?? '').trim();
   const words = text.split(/\s+/);
-  const jarIndex = words.indexOf('-jar');
-  const ingress = INGRESS_FLAG.exec(text);
+  const after = (flag) => {
+    const index = words.indexOf(flag);
+    return index >= 0 && words[index + 1] ? words[index + 1] : null;
+  };
   return {
-    ingressAuth: ingress ? ingress[1].toLowerCase() : null,
-    jar: jarIndex >= 0 && words[jarIndex + 1] ? words[jarIndex + 1] : null,
+    configDir: after('--config'),
+    jar: after('-jar'),
     javaBin: words[0] || null,
   };
+}
+
+/**
+ * The Aeron ingress mode a validator's config directory sets (src/validator-config.mjs writes it): its value, 'off'
+ * when the directory sets none (the validator default), null when there is no directory or the file is unreadable.
+ */
+export async function configuredIngressAuth(configDir, readFileImpl = readFile) {
+  if (!configDir) return null;
+  let text;
+  try {
+    text = await readFileImpl(path.join(configDir, `${PIDS.aeron}${FILE_SUFFIX}`), 'utf8');
+  } catch (error) {
+    return error?.code === 'ENOENT' ? 'off' : null;
+  }
+  try {
+    const value = JSON.parse(text)?.ingressAuth;
+    return typeof value === 'string' && value.trim() ? value.trim().toLowerCase() : 'off';
+  } catch (_error) {
+    return null;
+  }
 }
 
 /** JDK home of an absolute `.../bin/java`, else null. */
@@ -74,8 +96,8 @@ function run(execFileImpl, file, args) {
 
 /**
  * { describe, jdkVersionOf, jarLabelOf, javaHomeOnPath }. describe({ pid, command }) -> { jdkHome, jdkVersion, jar,
- * jarLabel, ingressAuth }. A member launched with a bare `java` is resolved once through lsof; a jar's
- * manifest is read once per path and mtime.
+ * jarLabel, ingressAuth }, the ingress mode read from the member's --config directory. A member launched with a bare
+ * `java` is resolved once through lsof; a jar's manifest is read once per path and mtime.
  */
 export function createRuntimeDescriber({ execFileImpl = execFile, readFileImpl = readFile, statImpl = stat } = {}) {
   const homeByPid = new Map();
@@ -117,7 +139,7 @@ export function createRuntimeDescriber({ execFileImpl = execFile, readFileImpl =
     const parsed = parseCommandLine(command);
     const jdkHome = command ? await homeOf(pid, parsed.javaBin) : null;
     return {
-      ingressAuth: parsed.ingressAuth,
+      ingressAuth: await configuredIngressAuth(parsed.configDir, readFileImpl),
       jar: parsed.jar,
       jarLabel: await labelOf(parsed.jar),
       jdkHome,
@@ -140,21 +162,27 @@ export function createRuntimeDescriber({ execFileImpl = execFile, readFileImpl =
   return { describe, jarLabelOf: labelOf, javaHomeOnPath, jdkVersionOf: versionOf };
 }
 
-/** The member's token, ingress and signature settings from /v1/config/osgi, or null when it does not answer. */
+/** The effective value of one property in a GET /v1/config body (contract config.v1), or null. */
+export function configValue(body, pid, id) {
+  const attribute = body?.pids?.find((entry) => entry.pid === pid)?.attributes?.find((entry) => entry.id === id);
+  return attribute?.value ?? null;
+}
+
+/** The member's token, ingress and signature settings from GET /v1/config, or null when it does not answer. */
 export async function probeSecurity(fetchImpl, port, token, timeoutMs) {
   try {
-    const response = await fetchImpl(`http://127.0.0.1:${port}/v1/config/osgi`, {
+    const response = await fetchImpl(`http://127.0.0.1:${port}/v1/config`, {
       headers: token ? { Accept: 'application/json', Authorization: `Bearer ${token}` } : { Accept: 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status !== 200) return { status: response.status };
-    const components = (await response.json())?.components ?? {};
+    const body = await response.json();
     return {
-      authRequired: components.tokenAuthTuning?.auth_required ?? null,
-      ingressAuth: components.nodeRuntimeTuning?.ingress_auth ?? null,
+      authRequired: configValue(body, PIDS.tokenAuth, 'auth.required'),
+      ingressAuth: configValue(body, PIDS.aeron, 'ingressAuth'),
       status: 200,
-      tls: components.tlsTuning?.enabled ?? null,
-      verifyOnApply: components.nodeRuntimeTuning?.verify_signatures_on_apply ?? null,
+      tls: configValue(body, PIDS.tls, 'enabled'),
+      verifyOnApply: configValue(body, PIDS.nodeRuntime, 'verify.signatures.on.apply'),
     };
   } catch (_error) {
     return null;

@@ -81,14 +81,18 @@ export async function runFederationSmoke(config, deps = {}) {
     const jarShas = clusters.map((cluster) => cluster.launchRecord.OAK_CONSENSUS_JAR_SHA256 || null);
     const jarAgrees = jarShas.every((sha) => sha && sha === jarShas[0]) && (!manifest.jar.sha256 || manifest.jar.sha256 === jarShas[0]);
     assert('same-jar', { expected: 'both launch records pin one OAK_CONSENSUS_JAR sha256 (= the env jar, when given)', observed: { env: manifest.jar.sha256, records: jarShas }, ok: jarShas.every(Boolean) ? jarAgrees : null });
+    // The launch record carries the variables the launcher wrote into each member's config (src/validator-config.mjs).
     for (const cluster of clusters) {
-      const opts2 = cluster.launchRecord.EXTRA_JAVA_OPTS ?? '';
+      const record = cluster.launchRecord;
+      const recorded = 'OAK_FEDERATION_ENTERPRISE_ID' in record;
+      const observed = Object.fromEntries(['OAK_FEDERATION_ENTERPRISE_ID', 'OAK_FEDERATION_MODE', 'OAK_FEDERATION_REGISTRY',
+        'OAK_FEDERATION_DIRECTORY_FILE', 'OAK_SHARDING_LOCAL_PREFIXES', 'OAK_SHARDING_REMOTE_ROUTES'].map((key) => [key, record[key] ?? null]));
       assert(`launch-config-${cluster.label}`, {
-        expected: `EXTRA_JAVA_OPTS has enterpriseId ${short(cluster.enterpriseId)}, mode=mock, registry=static, directoryFile, no oak.sharding.*`,
-        observed: opts2 || '(no launch record)',
-        ok: opts2 ? opts2.includes(`-Doak.federation.enterpriseId=${cluster.enterpriseId}`) && opts2.includes('-Doak.federation.mode=mock')
-          && opts2.includes('-Doak.federation.registry=static') && opts2.includes(`-Doak.federation.directoryFile=${directoryFile}`)
-          && !opts2.includes('oak.sharding.') : null,
+        expected: `launch record: OAK_FEDERATION_ENTERPRISE_ID ${short(cluster.enterpriseId)}, MODE mock, REGISTRY static, DIRECTORY_FILE the directory, no OAK_SHARDING_*`,
+        observed: recorded ? observed : '(no launch record or no federation keys)',
+        ok: recorded ? record.OAK_FEDERATION_ENTERPRISE_ID === cluster.enterpriseId && record.OAK_FEDERATION_MODE === 'mock'
+          && record.OAK_FEDERATION_REGISTRY === 'static' && record.OAK_FEDERATION_DIRECTORY_FILE === directoryFile
+          && !record.OAK_SHARDING_LOCAL_PREFIXES && !record.OAK_SHARDING_REMOTE_ROUTES : null,
       });
     }
 

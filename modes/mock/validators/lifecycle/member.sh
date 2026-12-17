@@ -5,15 +5,18 @@
 # membership. Stopping a member never shrinks the cluster: quorum stays a majority of the
 # configured size. Whole-cluster lifecycle remains start-cluster.sh / stop-cluster.sh.
 #
-# Membership-critical settings (cluster size, ports, Aeron dirs) and the sharding JVM flags
-# (EXTRA_JAVA_OPTS) come from the launch record that start-cluster.sh writes to
-# $PID_DIR/cluster-launch.env, so a restarted member rejoins with the membership, shard map and
-# blob store (bucket/container; credentials stay in the environment) its peers were launched with.
+# Membership-critical settings (cluster size, ports, Aeron dirs), the sharding, federation and GC
+# variables and EXTRA_JAVA_OPTS come from the launch record that start-cluster.sh writes to
+# $PID_DIR/cluster-launch.env, so a restarted member rejoins with the membership, shard map,
+# configuration and blob store (bucket/container; credentials stay in the environment) its peers
+# were launched with. The validator launcher turns them into the member's <store>/config files.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/detach.sh
 source "$SCRIPT_DIR/lib/detach.sh"
+# shellcheck source=lib/launch-record.sh
+source "$SCRIPT_DIR/lib/launch-record.sh"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-$SCRIPT_DIR/../debug/run-validator-node.sh}"
 CLUSTER_RUNTIME_ROOT="${CLUSTER_RUNTIME_ROOT:-$HOME/oak-chain}"
 PID_DIR="${PID_DIR:-$CLUSTER_RUNTIME_ROOT/pids}"
@@ -22,7 +25,7 @@ LAUNCH_RECORD="$PID_DIR/cluster-launch.env"
 STOP_WAIT_SECONDS="${STOP_WAIT_SECONDS:-30}"
 KILL_WAIT_SECONDS="${KILL_WAIT_SECONDS:-10}"
 STOP_ESCALATE="${STOP_ESCALATE:-true}"
-RECORD_KEYS="OAK_CLUSTER_NAME OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT AERON_DIR_BASE AERON_RAMDISK_ROOT OAK_BLOCKCHAIN_MODE EXTRA_JAVA_OPTS OAK_BLOB_BACKEND OAK_BLOB_FILE_PATH OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256 OAK_JAVA_HOME OAK_CONSENSUS_INGRESS_AUTH"
+RECORD_KEYS="OAK_CLUSTER_NAME OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT AERON_DIR_BASE AERON_RAMDISK_ROOT OAK_BLOCKCHAIN_MODE EXTRA_JAVA_OPTS OAK_BLOB_BACKEND OAK_BLOB_FILE_PATH OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256 OAK_JAVA_HOME OAK_CONSENSUS_INGRESS_AUTH $OAK_LAUNCH_CONFIG_KEYS"
 MEMBERSHIP_KEYS="OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT"
 # The blob store (by name; lib/blob-storage.sh): every member of a cluster reads and writes the same
 # directory, bucket or container. Credentials are never recorded; they come from the environment.
@@ -30,6 +33,8 @@ BLOB_KEYS="OAK_BLOB_BACKEND OAK_BLOB_FILE_PATH OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_
 # The consensus jar override (path and sha256): a member runs the jar its peers were launched with.
 JAR_KEYS="OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256"
 RUNTIME_KEYS="OAK_JAVA_HOME OAK_CONSENSUS_INGRESS_AUTH"
+# Sharding, federation and GC (lib/launch-record.sh): a member runs its peers' configuration.
+CONFIG_KEYS="$OAK_LAUNCH_CONFIG_KEYS"
 
 usage() {
   cat <<EOF
@@ -48,10 +53,11 @@ Environment:
   PID_DIR / LOG_DIR     Derived from CLUSTER_RUNTIME_ROOT unless set
   VALIDATOR_SCRIPT      Validator launcher (default: debug/run-validator-node.sh)
   STOP_ESCALATE         false = a stop that outlives STOP_WAIT_SECONDS fails instead of SIGKILL
-Membership (size, ports, Aeron dirs), EXTRA_JAVA_OPTS (sharding flags), the blob store
-(OAK_BLOB_BACKEND and bucket/container, never credentials) and the OAK_CONSENSUS_JAR override
-(path and sha256) are read from \$PID_DIR/cluster-launch.env when present; your environment
-wins for EXTRA_JAVA_OPTS only. Blob credentials always come from your environment.
+Membership (size, ports, Aeron dirs), the sharding, federation and GC variables (OAK_SHARDING_*,
+OAK_FEDERATION_*, OAK_GC_*), EXTRA_JAVA_OPTS (JVM options), the blob store (OAK_BLOB_BACKEND and
+bucket/container, never credentials), the JDK, the ingress mode and the OAK_CONSENSUS_JAR override
+(path and sha256) are read from \$PID_DIR/cluster-launch.env when present; your environment wins
+for EXTRA_JAVA_OPTS only. Credentials always come from your environment.
 EOF
 }
 
@@ -101,11 +107,19 @@ apply_record_value() {
       exit 1
       ;;
   esac
+  case " $CONFIG_KEYS " in
+    *" $key "*)
+      echo "❌ $key=$current in your environment, but this cluster was launched with $key=${value:-<unset>}"
+      echo "   ($LAUNCH_RECORD). A member must run the sharding, federation and GC configuration its peers"
+      echo "   run. Unset it, or stop the whole cluster and relaunch it with start-cluster.sh."
+      exit 1
+      ;;
+  esac
   if [ "$key" = "EXTRA_JAVA_OPTS" ]; then
     echo "⚠️  EXTRA_JAVA_OPTS in your environment differs from the launch record; using your environment."
     echo "   launched with: $value"
     echo "   environment:   $current"
-    echo "   A member whose sharding flags differ from its peers' serves a different shard map."
+    echo "   EXTRA_JAVA_OPTS holds JVM options only; validator settings come from the recorded variables."
   fi
 }
 
