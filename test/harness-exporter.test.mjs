@@ -120,6 +120,17 @@ test('exportNode: builds the command line and parses a successful export', async
   ]);
 });
 
+test('exportNode: passes the validator token in the environment, never the arguments', async () => {
+  const calls = [];
+  await exportNode({
+    jar: 'j', url: 'u', authToken: 'secret-token', env: { PATH: '/bin' },
+    execFileImpl: fakeExec({ stdout: `${JSON.stringify(goodExport)}\n`, calls }),
+  });
+  assert.equal(calls[0].options.env.OAK_VALIDATOR_AUTH_TOKEN, 'secret-token');
+  assert.equal(calls[0].options.env.PATH, '/bin');
+  assert.ok(!calls[0].args.some((arg) => arg.includes('secret-token')));
+});
+
 test('exportNode: traversal failure (exit 2) is an error with path', async () => {
   const stdout = JSON.stringify({ format: EXPORT_FORMAT, url: 'u', error: 'traversal failed: SegmentNotFound', path: '/a/b' });
   const res = await exportNode({ jar: 'j', url: 'u', execFileImpl: fakeExec({ stdout, code: 2 }) });
