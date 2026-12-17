@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+# shellcheck source=lib/detach.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/detach.sh"
 
 PID_DIR="${PID_DIR:-$HOME/oak-chain/pids}"
 PID_FILE="$PID_DIR/caffeinate.pid"
@@ -64,13 +66,13 @@ case "${1:-start}" in
       exit 1
     fi
 
-    nohup caffeinate -d -i -m >/dev/null 2>&1 &
-    cp=$!
+    oak_detach "$PID_FILE" /dev/null caffeinate -d -i -m || true
+    cp="$(cat "$PID_FILE" 2>/dev/null || true)"
     sleep 1
     if is_pid_alive "$cp"; then
-      echo "$cp" >"$PID_FILE"
       echo "sleep-prevention:UP pid=$cp validators=\"${validator_pids}\""
     else
+      rm -f "$PID_FILE"
       echo "sleep-prevention:DOWN reason=caffeinate-failed"
       exit 1
     fi

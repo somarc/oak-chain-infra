@@ -17,16 +17,19 @@ Validator-only local operations for Oak Chain mock mode.
   - Optional `--build` compiles `oak-segment-consensus` and any optional validator-side modules present in the current `jackrabbit-oak` branch before launch.
   - Checks the blob storage settings (`lib/blob-storage.sh`) before anything is stopped, wiped or launched, and fails naming the missing variables.
   - Writes `$PID_DIR/cluster-launch.env` (size, ports, Aeron dirs, `EXTRA_JAVA_OPTS`, the blob store by name: backend, bucket/region/endpoint or container, never credentials) so single members can later be restarted with identical membership and sharding flags. One `KEY=VALUE` per line, value verbatim after the first `=`, never sourced (`lifecycle/lib/launch-record.sh`).
-  - Starts validator failure watchdog by default (`ENABLE_WATCHDOG=true`, `--no-watchdog` to disable).
+  - Resolves the JDK once (`OAK_JAVA_HOME`, else the `java` on PATH) and records it with `OAK_CONSENSUS_INGRESS_AUTH` (`off` or `ml-dsa-65`), so a member restarted later runs the JDK and ingress mode its peers run (`lifecycle/lib/java-runtime.sh`). A missing or broken `OAK_JAVA_HOME` stops the launch. With `ml-dsa-65` it creates each member's ML-DSA-65 identity from the jar when missing and writes `<runtime root>/pq-trusted-keys.txt` listing exactly this membership (`lifecycle/lib/ingress-auth.sh`).
+  - Starts the support services through `lifecycle/start-services.sh` (sleep guard, validator failure watchdog, load bottleneck observer; `--no-caffeinate`, `--no-watchdog`, `--no-load-observer` to skip). Validators, OPS proxy and services each run in their own session (`lifecycle/lib/detach.sh`), so they outlive the shell, terminal or agent that started them.
   - Also starts OPS proxy adapter from `oak-chain-edge-worker`:
     - `OPS_MOCK_MODE=proxy OPS_UPSTREAM_BASE=http://127.0.0.1:8090 node src/ops-api-worker.mjs`
 - `lifecycle/console.sh` (`oak-chain mock console`)
   - Interactive console: start/stop the cluster, start/stop/kill/restart single members, live member, quorum and service status.
   - Every action runs a lifecycle script; destructive actions and quorum-breaking member stops ask first.
+- `lifecycle/start-services.sh [--no-caffeinate] [--no-watchdog] [--no-load-observer]`
+  - Starts the support services that are not running and leaves running ones alone; the console runs it (`s`) when every member is up but a service died.
 - `lifecycle/member.sh start|stop|kill|restart|status <member-id>`
   - Per-member lifecycle. Members boot independently inside a static Aeron membership, so stopping one never shrinks the cluster.
   - `start` clears only that member's Aeron media-driver dir; cluster/archive state is kept so the member catches up from its peers.
-  - Reads cluster size, ports, Aeron dirs, `EXTRA_JAVA_OPTS` and the blob store from `$PID_DIR/cluster-launch.env` (written by `start-cluster.sh`) and refuses to start a member if your environment's membership differs. A restarted member of a sharded cluster keeps its sharding flags; an `EXTRA_JAVA_OPTS` set in your environment wins, with a warning when it differs from the record.
+  - Reads cluster size, ports, Aeron dirs, `EXTRA_JAVA_OPTS`, the blob store, the jar, the JDK and the ingress mode from `$PID_DIR/cluster-launch.env` (written by `start-cluster.sh`) and refuses to start a member if your environment's membership, blob store, jar, JDK or ingress mode differs. A restarted member of a sharded cluster keeps its sharding flags; an `EXTRA_JAVA_OPTS` set in your environment wins, with a warning when it differs from the record.
   - Only signals a pid whose command line names that member's store directory, so a stale or reused pid is never killed.
 - `lifecycle/stop-cluster.sh`
   - Stops validator nodes 0/1/2 and OPS proxy using PID files.

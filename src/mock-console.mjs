@@ -12,7 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
+import { createRuntimeDescriber, probeSecurity, trustedKeyCount } from './cluster-runtime.mjs';
 import { flag, option } from './ops-tui.mjs';
+import { validatorAuthToken } from './validator-auth.mjs';
 
 const DEFAULT_INTERVAL_MS = 2_000;
 const PROBE_TIMEOUT_MS = 1_500;
@@ -133,18 +135,24 @@ const RESTORED_LAUNCH_KEYS = [
   'EXTRA_JAVA_OPTS',
   // The blob store by name (never a credential): a restarted member writes where its peers write.
   'OAK_BLOB_BACKEND',
+  'OAK_BLOB_FILE_PATH',
   'OAK_BLOB_AWS_BUCKET',
   'OAK_BLOB_AWS_REGION',
   'OAK_BLOB_AWS_ENDPOINT',
   'OAK_BLOB_AZURE_CONTAINER',
   // The jar path only: member.sh pins the recorded sha256 itself, and a cluster start re-hashes.
   'OAK_CONSENSUS_JAR',
+  // The JDK and the ingress authentication mode every member was launched with.
+  'OAK_JAVA_HOME',
+  'OAK_CONSENSUS_INGRESS_AUTH',
 ];
+const INGRESS_IN_OPTS = /(?:^|\s)-Doak\.consensus\.ingressAuth=(\S+)/;
 
-// "aws:bucket", "aws:bucket@endpoint" or "azure:container" from the environment or the launch record;
-// "unset" when OAK_BLOB_BACKEND is missing. Names only: credentials are never read here.
-function blobStoreLabel(pick) {
+// "file ~/oak-chain/blobs", "aws:bucket", "aws:bucket@endpoint" or "azure:container" from the environment
+// or the launch record; "unset" when OAK_BLOB_BACKEND is missing. Names only: credentials are never read here.
+function blobStoreLabel(pick, runtimeRoot, home) {
   const backend = pick('OAK_BLOB_BACKEND', '');
+  if (backend === 'file') return `file ${tildePath(pick('OAK_BLOB_FILE_PATH', path.join(runtimeRoot, 'blobs')), home)}`;
   if (backend === 'aws') {
     const endpoint = pick('OAK_BLOB_AWS_ENDPOINT', '');
     return `aws:${pick('OAK_BLOB_AWS_BUCKET', '?')}${endpoint ? `@${endpoint.replace(/^https?:\/\//, '')}` : ''}`;
@@ -195,7 +203,7 @@ export async function resolveConsoleConfig({ options = {}, env = process.env, re
     home,
     httpBase: toPort(pick('OAK_VALIDATOR_HTTP_BASE_PORT', 8090), 'OAK_VALIDATOR_HTTP_BASE_PORT'),
     intervalMs: Number(option(options, 'interval-ms', DEFAULT_INTERVAL_MS)) || DEFAULT_INTERVAL_MS,
-    blobStore: blobStoreLabel(pick),
+    blobStore: blobStoreLabel(pick, runtimeRoot, home),
     launch,
     launchRecordPath,
     lifecycleDir: String(
@@ -211,6 +219,15 @@ export async function resolveConsoleConfig({ options = {}, env = process.env, re
     sizeSource,
     step: Number(pick('OAK_VALIDATOR_HTTP_PORT_STEP', 2)) || 2,
     walletFile: env.CLUSTER_WALLET_FILE || path.join(runtimeRoot, 'cluster-keystore.properties'),
+    trustedKeysFile: path.join(runtimeRoot, 'pq-trusted-keys.txt'),
+    // What a start launches unless toggled: the recorded (or exported) JDK, jar and ingress mode.
+    next: {
+      ingressAuth: pick('OAK_CONSENSUS_INGRESS_AUTH', '')
+        || (INGRESS_IN_OPTS.exec(pick('EXTRA_JAVA_OPTS', ''))?.[1] ?? 'off'),
+      jar: pick('OAK_CONSENSUS_JAR', ''),
+      javaHome: pick('OAK_JAVA_HOME', ''),
+    },
+    authToken: validatorAuthToken(env),
     warnings: [],
   };
 
@@ -286,14 +303,14 @@ function defaultPs(pids) {
       resolve(new Map());
       return;
     }
-    execFile('ps', ['-o', 'pid=,etime=', '-p', pids.join(',')], { timeout: 2_000 }, (_error, stdout) => {
-      const ages = new Map();
+    execFile('ps', ['-o', 'pid=,etime=,command=', '-p', pids.join(',')], { maxBuffer: 1 << 20, timeout: 2_000 }, (_error, stdout) => {
+      const info = new Map();
       String(stdout ?? '').split('\n').forEach((line) => {
-        const [pid, etime] = line.trim().split(/\s+/);
-        const ms = parseEtime(etime ?? '');
-        if (pid && ms !== null) ages.set(Number(pid), ms);
+        const match = /^\s*(\d+)\s+(\S+)\s*(.*)$/.exec(line);
+        const ms = match ? parseEtime(match[2]) : null;
+        if (match && ms !== null) info.set(Number(match[1]), { command: match[3], uptimeMs: ms });
       });
-      resolve(ages);
+      resolve(info);
     });
   });
 }
@@ -353,10 +370,24 @@ export async function probeCluster(config, deps = {}) {
     readText(config.walletFile),
   ]);
 
-  const ages = await psImpl(members.filter((member) => member.alive).map((member) => member.pid));
-  members.forEach((member) => {
-    member.uptimeMs = member.alive ? (ages.get(member.pid) ?? null) : null;
-  });
+  const processes = await psImpl(members.filter((member) => member.alive).map((member) => member.pid));
+  const runtime = deps.runtime ?? defaultRuntime;
+  await Promise.all(members.map(async (member) => {
+    const info = member.alive ? processes.get(member.pid) : undefined;
+    const proc = typeof info === 'number' ? { command: null, uptimeMs: info } : info;
+    member.uptimeMs = proc?.uptimeMs ?? null;
+    member.runtime = proc?.command ? await runtime.describe({ command: proc.command, pid: member.pid }) : null;
+    member.security = member.httpCode === 200
+      ? await probeSecurity(fetchImpl, member.port, config.authToken, timeoutMs)
+      : null;
+  }));
+  // Without a recorded JDK the next start runs the java on PATH; say which one that is.
+  const nextHome = config.next.javaHome || (await runtime.javaHomeOnPath?.(config.childEnv)) || null;
+  const [trustedKeys, nextJava, nextJar] = await Promise.all([
+    trustedKeyCount(config.trustedKeysFile),
+    runtime.jdkVersionOf(nextHome),
+    runtime.jarLabelOf(config.next.jar || null),
+  ]);
 
   const [sleepPid, watchdogPid, observerPid] = sidecarPids;
   const sidecar = (pid) => (pid === null ? null : pidAlive(pid));
@@ -365,18 +396,22 @@ export async function probeCluster(config, deps = {}) {
     at: Date.now(),
     blob: { types: [...new Set(members.map((member) => member.blobStoreType).filter(Boolean))] },
     members,
+    next: { javaHome: nextHome, jarLabel: nextJar, javaVersion: nextJava },
     ops,
     quorum: quorumSummary(config, members),
     sidecars: { observer: sidecar(observerPid), sleep: sidecar(sleepPid), watchdog: sidecar(watchdogPid) },
+    trustedKeys,
     wallet: walletMatch ? walletMatch[1].trim() : null,
   };
 }
+
+const defaultRuntime = createRuntimeDescriber();
 
 // ---------------------------------------------------------------------------------------
 // Key handling: pure state transitions. Actions are dispatched by the runner.
 
 export function initialUiState() {
-  return { build: false, confirm: null, fresh: false, message: null, selected: 0, view: 'ops' };
+  return { build: false, confirm: null, fresh: false, ingress: null, message: null, selected: 0, view: 'ops' };
 }
 
 function memberIds(snapshot, config) {
@@ -393,6 +428,13 @@ function quorumWarning(snapshot, config, memberId) {
   return ` Leaves ${after}/${quorum.size} running; quorum needs ${quorum.need}.`;
 }
 
+const SIDECARS = [['sleep', 'sleep-guard'], ['watchdog', 'watchdog'], ['observer', 'observer']];
+
+// Services whose pid file names a process that is gone (they died); never-started ones are "off", not down.
+export function sidecarsDown(snapshot) {
+  return SIDECARS.filter(([key]) => snapshot?.sidecars?.[key] === false).map(([, label]) => label);
+}
+
 function clusterFullyUp(snapshot, config) {
   const members = snapshot?.members?.filter((member) => member.id < config.size) ?? [];
   return members.length === config.size
@@ -405,15 +447,22 @@ function runAction(label, script, args, env) {
 }
 
 // A dispatched operation takes over the pane so its output is what you watch, and the
-// fresh/build toggles apply to one start only (a lingering fresh would wipe again).
+// fresh/build/ingress toggles apply to one start only (a lingering fresh would wipe again; the
+// ingress choice is recorded by the start it was made for).
 function withDispatch(result) {
   if (result.action?.type !== 'run') return result;
   const state = { ...result.state, view: 'ops' };
   if (result.action.script === 'start-cluster.sh') {
     state.fresh = false;
     state.build = false;
+    state.ingress = null;
   }
   return { ...result, state };
+}
+
+// The ingress mode the next cluster start uses: the toggle, else what the cluster was launched with.
+export function nextIngress(state, config) {
+  return state.ingress ?? config.next.ingressAuth;
 }
 
 export function handleKey(state, key, ctx) {
@@ -457,6 +506,12 @@ function reduceKey(state, key, ctx) {
       const target = ids[(index + delta + ids.length) % ids.length];
       return { action: null, state: { ...next, selected: target ?? selected } };
     }
+    case '?':
+      return { action: null, state: { ...next, view: state.view === 'help' ? 'ops' : 'help' } };
+    case KEY.escape:
+      return { action: null, state: { ...next, view: state.view === 'help' ? 'ops' : state.view } };
+    case 'a':
+      return { action: null, state: { ...next, ingress: nextIngress(state, config) === 'ml-dsa-65' ? 'off' : 'ml-dsa-65' } };
     case 'f':
       return { action: null, state: { ...next, fresh: !state.fresh } };
     case 'b':
@@ -466,6 +521,9 @@ function reduceKey(state, key, ctx) {
     case 's': {
       if (busy) return blocked();
       if (!state.fresh && clusterFullyUp(snapshot, config)) {
+        if (sidecarsDown(snapshot).length > 0) {
+          return { action: runAction('start services', 'start-services.sh', []), state: next };
+        }
         return {
           action: null,
           state: { ...next, message: { text: 'cluster already running; nothing to start', tone: 'yellow' } },
@@ -476,11 +534,19 @@ function reduceKey(state, key, ctx) {
       if (state.build) args.push('--build');
       // The y/N confirmation below is the explicit approval start-cluster's root guard asks for
       // before a --fresh on the protected live root (OAK_ALLOW_LIVE_ROOT=1, this run only).
+      const env = {};
+      if (state.fresh) env.OAK_ALLOW_LIVE_ROOT = '1';
+      if (state.ingress) {
+        // The chosen mode goes in as OAK_CONSENSUS_INGRESS_AUTH (recorded); a legacy -D flag would override it.
+        env.OAK_CONSENSUS_INGRESS_AUTH = state.ingress;
+        const opts = config.extraJavaOpts.replace(INGRESS_IN_OPTS, ' ').replace(/\s+/g, ' ').trim();
+        if (opts !== config.extraJavaOpts.trim()) env.EXTRA_JAVA_OPTS = opts;
+      }
       const action = runAction(
-        `start cluster${state.fresh ? ' (fresh)' : ''}${state.build ? ' + build' : ''}`,
+        `start cluster${state.fresh ? ' (fresh)' : ''}${state.build ? ' + build' : ''}${state.ingress ? ` (ingress ${state.ingress})` : ''}`,
         'start-cluster.sh',
         args,
-        state.fresh ? { OAK_ALLOW_LIVE_ROOT: '1' } : undefined,
+        Object.keys(env).length > 0 ? env : undefined,
       );
       if (state.fresh) {
         return confirm(`Fresh start wipes validator runtime state under ${root} (keystores kept). Continue?`, action, true);
@@ -491,13 +557,13 @@ function reduceKey(state, key, ctx) {
       if (busy) return blocked();
       return confirm(`Stop every validator and the OPS proxy under ${root}?`, runAction('stop cluster', 'stop-cluster.sh', []), true);
     case 'u':
-      if (busy) return blocked();
-      return { action: runAction(`start validator-${selected}`, 'member.sh', ['start', String(selected)]), state: next };
     case 't':
     case 'r': {
       if (busy) return blocked();
-      const verb = key === 't' ? 'stop' : 'restart';
-      const action = runAction(`${verb} validator-${selected}`, 'member.sh', [verb, String(selected)]);
+      const verb = { r: 'restart', t: 'stop', u: 'start' }[key];
+      const home = verb === 'stop' ? null : peerJdkHome(config, snapshot, selected);
+      const action = runAction(`${verb} validator-${selected}`, 'member.sh', [verb, String(selected)], home ? { OAK_JAVA_HOME: home } : undefined);
+      if (verb === 'start') return { action, state: next };
       const warning = quorumWarning(snapshot, config, selected);
       if (warning) return confirm(`${verb === 'stop' ? 'Stop' : 'Restart'} validator-${selected}?${warning}`, action, true);
       return { action, state: next };
@@ -588,6 +654,133 @@ function serviceMark(color, ok, label) {
   return ok ? `${paint(color, 'green', '●')} ${label}` : `${paint(color, 'red', '✕')} ${label}`;
 }
 
+// Sidecars: running, died (pid file left behind) or never started.
+function sidecarMark(color, state, label) {
+  if (state === null) return paint(color, 'dim', `○ ${label} off`);
+  return state ? `${paint(color, 'green', '●')} ${label}` : `${paint(color, 'red', '✕')} ${label} ${paint(color, 'red', 'down')}`;
+}
+
+// Members that run another JDK or jar than their peers.
+export function runtimeDrift(snapshot) {
+  const running = snapshot.members.filter((member) => member.alive && member.runtime);
+  const warnings = [];
+  for (const [field, label] of [['jdkVersion', 'JDKs'], ['jarLabel', 'jars']]) {
+    const groups = new Map();
+    running.forEach((member) => {
+      const value = member.runtime[field] ?? 'unknown';
+      groups.set(value, [...(groups.get(value) ?? []), member.id]);
+    });
+    if (groups.size > 1) {
+      warnings.push(`members run different ${label}: ${[...groups].map(([value, ids]) => `${ids.join(',')} → ${value}`).join(' · ')}`);
+    }
+  }
+  return warnings;
+}
+
+function securityLine(color, snapshot) {
+  const label = paint(color, 'bold', ' SECURITY ');
+  const answers = snapshot.members.filter((member) => member.security);
+  if (answers.length === 0) return `${label} ${paint(color, 'dim', '— no member answered /v1/config/osgi')}`;
+  const rejected = answers.filter((member) => member.security.status !== 200);
+  if (rejected.length === answers.length) {
+    return `${label} ${paint(color, 'red', `✕ the validators reject this console's token (HTTP ${rejected[0].security.status})`)}`;
+  }
+  const ok = answers.filter((member) => member.security.status === 200);
+  const all = (field, value) => ok.every((member) => member.security[field] === value);
+  const groups = (field) => {
+    const map = new Map();
+    ok.forEach((member) => map.set(String(member.security[field]), [...(map.get(String(member.security[field])) ?? []), member.id]));
+    return map;
+  };
+  const parts = [];
+  parts.push(all('authRequired', true) ? `${paint(color, 'green', '●')} token required` : `${paint(color, 'yellow', '▲')} token optional`);
+  const ingress = groups('ingressAuth');
+  if (ingress.size > 1) {
+    parts.push(paint(color, 'yellow', `▲ ingress mixed: ${[...ingress].map(([mode, ids]) => `${ids.join(',')} ${mode}`).join(' · ')}`));
+  } else if (ingress.has('ml-dsa-65')) {
+    const keys = snapshot.trustedKeys === null || snapshot.trustedKeys === undefined ? '' : ` (${snapshot.trustedKeys} trusted keys)`;
+    parts.push(`${paint(color, 'green', '●')} ingress ml-dsa-65${keys}`);
+  } else {
+    parts.push(paint(color, 'dim', `○ ingress ${[...ingress.keys()][0] ?? 'off'}`));
+  }
+  parts.push(all('verifyOnApply', true) ? `${paint(color, 'green', '●')} verify on apply` : `${paint(color, 'yellow', '▲')} verify on apply off`);
+  parts.push(all('tls', true) ? `${paint(color, 'green', '●')} tls` : paint(color, 'dim', '○ tls off'));
+  if (rejected.length > 0) parts.push(paint(color, 'red', `✕ token rejected by ${rejected.map((member) => member.id).join(',')}`));
+  return `${label} ${parts.join('   ')}`;
+}
+
+// The JDK every other running member runs, when the launch record names none and they agree: a member
+// started or restarted from here runs it, not whatever java is on this shell's PATH.
+export function peerJdkHome(config, snapshot, exclude = null) {
+  if (config.next.javaHome) return null;
+  const homes = new Set(snapshot.members
+    .filter((member) => member.alive && member.id !== exclude && member.runtime?.jdkHome)
+    .map((member) => member.runtime.jdkHome));
+  return homes.size === 1 ? [...homes][0] : null;
+}
+
+// Warns when no JDK is recorded and the java on PATH is not the one the members run, or null.
+export function pathJdkWarning(config, snapshot) {
+  const peers = peerJdkHome(config, snapshot);
+  const next = snapshot.next;
+  if (!peers || !next?.javaHome || next.javaHome === peers) return null;
+  const members = snapshot.members.find((member) => member.runtime?.jdkHome === peers).runtime.jdkVersion ?? peers;
+  const onPath = next.javaVersion ?? next.javaHome;
+  return `java on PATH is ${onPath}, members run ${members}: u and r keep ${members}, a cluster start would use ${onPath}`;
+}
+
+// What changed outside this console since its last operation ended, or null.
+export function changedOutside(op, snapshot, config) {
+  if (!op || op.endedAt === null) return null;
+  const launchedAt = Date.parse(config.launch.LAUNCHED_AT ?? '');
+  if (Number.isFinite(launchedAt) && launchedAt > op.endedAt + 1_000) {
+    return `the cluster was launched at ${clock(launchedAt)}`;
+  }
+  const started = snapshot.members
+    .filter((member) => member.alive && member.uptimeMs !== null && snapshot.at - member.uptimeMs > op.endedAt + 5_000)
+    .map((member) => `validator-${member.id}`);
+  return started.length > 0 ? `${started.join(', ')} started` : null;
+}
+
+// The one obvious next step for the state on screen, or ''.
+export function nextHint(config, snapshot) {
+  const voting = snapshot.members.filter((member) => member.id < config.size);
+  if (snapshot.quorum.running === 0) return 's starts the cluster';
+  const down = voting.find((member) => ['stopped', 'crashed'].includes(member.state));
+  if (down) return `validator-${down.id} is down: press ${down.id}, then u starts it`;
+  const drift = runtimeDrift(snapshot);
+  if (drift.length > 0) {
+    if (config.next.javaHome) return 'members differ: select the odd one out, r restarts it as recorded';
+    const odd = voting.find((member) => member.alive && member.runtime?.jdkHome
+      && peerJdkHome(config, snapshot, member.id) && peerJdkHome(config, snapshot, member.id) !== member.runtime.jdkHome);
+    if (odd) return `validator-${odd.id} runs another JDK: press ${odd.id}, then r restarts it on its peers' JDK`;
+    return 'members differ and no JDK is recorded: x then s restarts all on one JDK (stores kept)';
+  }
+  if (snapshot.quorum.leader === null) return 'no leader yet: an election takes a few seconds';
+  const services = sidecarsDown(snapshot);
+  if (services.length > 0) return `${services.join(', ')} down: s starts them`;
+  return '';
+}
+
+function helpLines() {
+  return [
+    'CLUSTER   s  start the cluster; when every member is up, start the services that are down',
+    '          x  stop every validator and the OPS proxy (asks first)',
+    '          f  next start is fresh: wipes validator state, keeps keystores (asks first)',
+    '          b  next start builds the workspace jar first',
+    '          a  next start: ingress auth ml-dsa-65 or off (members restarted later keep it)',
+    'MEMBER    ↑↓ or 0-4 select · u start · t stop · r restart · k kill (simulated crash)',
+    '          a member always restarts with the JDK, jar and options the cluster was launched with',
+    '          (no JDK recorded: the JDK its running peers share, not the java on this shell\'s PATH)',
+    'VIEW      l  this pane: operation output or the selected member\'s log · ? this help · q quit',
+    '',
+    'STATES    ● up   ◌ starting   ◐ unhealthy   ▲ untracked (answers, no pid file)   ✕ crashed   ○ stopped',
+    'SERVICES  ● running   ✕ down (died; s starts it)   ○ off (not started)',
+    'SECURITY  token, ingress auth and verify-on-apply as each member reports them (/v1/config/osgi)',
+    'jdk, jar  what each running member executes: its java binary and the jar\'s source revision',
+  ];
+}
+
 function shortWallet(wallet) {
   if (!wallet) return 'none';
   return wallet.length > 14 ? `${wallet.slice(0, 6)}…${wallet.slice(-4)}` : wallet;
@@ -606,7 +799,7 @@ export function formatLaunched(iso, now) {
 
 // What the pane shows before this session has run anything: either a cold-start hint or a
 // summary of the cluster the console attached to.
-function idlePane(config, snapshot, { color, now }) {
+function idlePane(config, snapshot, { color, now, changed = null, op = null }) {
   const members = snapshot.members.filter((member) => member.id < config.size);
   const live = members.filter((member) => ['up', 'unhealthy', 'starting'].includes(member.state));
   const down = members.filter((member) => ['stopped', 'crashed'].includes(member.state));
@@ -623,9 +816,9 @@ function idlePane(config, snapshot, { color, now }) {
   }
 
   const header = ` ${paint(color, 'bold', 'ATTACHED')}  ${paint(color, 'green', '●')} cluster already running · ${live.length}/${config.size} up${launched ? ` · launched ${launched}` : ''}`;
-  const lines = [
-    `Picked up the cluster running under ${root}${launched ? `, launched ${launched}` : ''}.`,
-  ];
+  const lines = changed && op
+    ? [paint(color, 'yellow', `Since this console's last operation (${op.label}, ${clock(op.endedAt)}), ${changed} outside it.`)]
+    : [`Picked up the cluster running under ${root}${launched ? `, launched ${launched}` : ''}.`];
   if (down.length > 0) {
     down.forEach((member) => {
       lines.push(`validator-${member.id} is ${member.state === 'crashed' ? 'down (crashed, stale pid file)' : 'stopped'}: select it and press u to bring it back.`);
@@ -637,7 +830,7 @@ function idlePane(config, snapshot, { color, now }) {
     '',
     '  member   ↑↓ or 0-4 select · t stop · k kill (crash) · r restart · u start',
     `  cluster  x stop all · ${down.length > 0 ? 's start missing members' : 'f then s for a fresh restart'}`,
-    '  logs     l switches this pane to the selected member\'s log',
+    '  logs     l switches this pane to the selected member\'s log · ? explains every key and mark',
   );
   return { header, lines };
 }
@@ -659,6 +852,9 @@ export function renderStatusLines(config, snapshot, { color = false, now = Date.
   if (snapshot.members.some((member) => member.id >= config.size && member.alive)) {
     warnings.push(`members outside the ${config.size}-member membership are running`);
   }
+  warnings.push(...runtimeDrift(snapshot));
+  const pathJdk = pathJdkWarning(config, snapshot);
+  if (pathJdk) warnings.push(pathJdk);
   warnings.forEach((warning) => lines.push(paint(color, 'yellow', fit(` ▲ ${warning}`, width))));
   lines.push(rule);
 
@@ -674,7 +870,7 @@ export function renderStatusLines(config, snapshot, { color = false, now = Date.
     quorumText = `quorum ${mark} ${quorum.running}/${quorum.size} running · need ${quorum.need} · ${leader} · ${health}`;
   }
   lines.push(spread(paint(color, 'bold', ' MEMBERS'), quorumText, width));
-  lines.push(paint(color, 'dim', `    id ${'state'.padEnd(13)}${'role'.padEnd(12)}${'http'.padEnd(8)}${'pid'.padEnd(9)}${'uptime'.padEnd(9)}aeron view`));
+  lines.push(paint(color, 'dim', `    id ${'state'.padEnd(13)}${'role'.padEnd(12)}${'http'.padEnd(8)}${'pid'.padEnd(9)}${'uptime'.padEnd(9)}${'view'.padEnd(6)}${'jdk'.padEnd(12)}jar`));
   snapshot.members.forEach((member) => {
     const [glyph, tone, label] = STATE_STYLE[member.state];
     const marker = member.id === selected ? paint(color, 'accent bold', '▸') : ' ';
@@ -690,23 +886,24 @@ export function renderStatusLines(config, snapshot, { color = false, now = Date.
       `  :${String(member.port).padEnd(5)}`,
       `  ${String(member.alive ? member.pid : '—').padEnd(7)}`,
       `  ${(member.uptimeMs === null ? '—' : formatDuration(member.uptimeMs)).padEnd(7)}`,
-      `  ${view}${outside}`,
+      `  ${view.padEnd(4)}`,
+      `  ${String(member.runtime?.jdkVersion ?? '—').padEnd(10)}`,
+      `  ${member.runtime?.jarLabel ?? '—'}${outside}`,
     ].join(''));
   });
 
   const opsOk = snapshot.ops.code === 200 ? true : (snapshot.ops.alive || snapshot.ops.pid ? false : null);
   // Members report the blob store they run on (aws or azure); none answering leaves it unknown.
   const blobTypes = snapshot.blob?.types ?? [];
-  const blobOk = blobTypes.length === 0 ? null : blobTypes.every((type) => type === 'aws' || type === 'azure') && blobTypes.length === 1;
+  const blobOk = blobTypes.length === 0 ? null : blobTypes.every((type) => ['aws', 'azure', 'file'].includes(type)) && blobTypes.length === 1;
   lines.push([
     paint(color, 'bold', ' SERVICES '),
     ` ${serviceMark(color, opsOk, `ops :${config.opsPort}`)}`,
     `   ${serviceMark(color, blobOk, `blob ${blobTypes.length ? blobTypes.join('/') : '—'}`)}`,
-    `   ${serviceMark(color, snapshot.sidecars.sleep, 'sleep-guard')}`,
-    `   ${serviceMark(color, snapshot.sidecars.watchdog, 'watchdog')}`,
-    `   ${serviceMark(color, snapshot.sidecars.observer, 'observer')}`,
+    ...SIDECARS.map(([key, label]) => `   ${sidecarMark(color, snapshot.sidecars[key], label)}`),
     `   wallet ${paint(color, 'amber', shortWallet(snapshot.wallet))}`,
   ].join(''));
+  lines.push(securityLine(color, snapshot));
   return lines.map((line) => clip(line, width));
 }
 
@@ -753,10 +950,14 @@ export function renderConsole(view) {
   const top = renderStatusLines(config, snapshot, { color, now, selected: ui.selected, width });
   const rule = paint(color, 'accent', '─'.repeat(Math.max(20, width)));
 
-  const idle = !op && output.length === 0 ? idlePane(config, snapshot, { color, now }) : null;
+  const changed = changedOutside(op, snapshot, config);
+  const idle = (!op && output.length === 0) || changed ? idlePane(config, snapshot, { changed, color, now, op }) : null;
   let header;
   let source;
-  if (ui.view === 'member') {
+  if (ui.view === 'help') {
+    header = ` ${paint(color, 'bold', 'HELP')}  ${paint(color, 'dim', '? or Esc closes')}`;
+    source = helpLines();
+  } else if (ui.view === 'member') {
     header = ` LOG  ${paint(color, 'bold', `validator-${ui.selected}.log`)}${memberLogNote(snapshot, ui.selected, memberLogMtime, { color, now })}  ${paint(color, 'dim', tildePath(config.logDir, config.home))}`;
     source = memberLog;
   } else if (idle) {
@@ -767,8 +968,20 @@ export function renderConsole(view) {
   }
 
   const toggle = (enabled) => (enabled ? paint(color, 'green', '● on ') : paint(color, 'dim', '○ off'));
-  const toggles = ` next start  ${paint(color, 'bold', '[f]')} fresh ${toggle(ui.fresh)}   ${paint(color, 'bold', '[b]')} build ${toggle(ui.build)}`;
-  const message = ui.message ? paint(color, ui.message.tone, ui.message.text) : '';
+  const ingress = nextIngress(ui, config);
+  const ingressText = ingress === 'ml-dsa-65' ? paint(color, 'green', '● ml-dsa-65') : paint(color, 'dim', '○ off');
+  const java = config.next.javaHome
+    ? `java ${snapshot.next?.javaVersion ?? tildePath(config.next.javaHome, config.home)}`
+    : `java on PATH${snapshot.next?.javaVersion ? ` (${snapshot.next.javaVersion})` : ''}`;
+  const jar = config.next.jar ? `jar ${snapshot.next?.jarLabel ?? path.basename(config.next.jar)}` : 'workspace jar';
+  const toggles = [
+    ` next start  ${paint(color, 'dim', `${java} · ${jar}`)}  `,
+    ` ${paint(color, 'bold', '[f]')} fresh ${toggle(ui.fresh)}`,
+    `  ${paint(color, 'bold', '[b]')} build ${toggle(ui.build)}`,
+    `  ${paint(color, 'bold', '[a]')} ingress ${ingressText}${ui.ingress ? paint(color, 'yellow', ' *') : ''}`,
+  ].join('');
+  const hint = busy ? '' : nextHint(config, snapshot);
+  const message = ui.message ? paint(color, ui.message.tone, ui.message.text) : (hint ? paint(color, 'accent', `→ ${hint}`) : '');
 
   let keys;
   if (ui.confirm) {
@@ -777,12 +990,13 @@ export function renderConsole(view) {
     const mutate = (text) => (busy ? paint(color, 'dim', text) : text);
     const k = (text) => paint(color, 'bold', text);
     keys = [
-      mutate(` ${k('s')} start  ${k('x')} stop all`),
-      paint(color, 'dim', ' │ '),
+      paint(color, 'dim', ' cluster '),
+      mutate(`${k('s')} start  ${k('x')} stop all`),
+      paint(color, 'dim', ' │ member '),
       `${k('↑↓')}/${k('0-4')} select  `,
-      mutate(`${k('u')} up  ${k('t')} stop  ${k('k')} kill  ${k('r')} restart`),
+      mutate(`${k('u')} start  ${k('t')} stop  ${k('r')} restart  ${k('k')} kill`),
       paint(color, 'dim', ' │ '),
-      `${k('l')} ${ui.view === 'ops' ? 'member log' : 'op output'}  ${k('q')} quit`,
+      `${k('l')} ${ui.view === 'member' ? 'op output' : 'member log'}  ${k('?')} help  ${k('q')} quit`,
     ].join('');
   }
 
@@ -791,7 +1005,10 @@ export function renderConsole(view) {
   const pane = source.slice(-paneHeight).map((line) => `${paint(color, 'dim', ' │')} ${fit(line, width - 4)}`);
   while (pane.length < paneHeight) pane.push(paint(color, 'dim', ' │'));
 
-  return [...top, rule, header, ...pane, rule, spread(toggles, message, width), keys].map((line) => clip(line, width));
+  // A message too long to share the toggles line takes the rule above it instead of being cut.
+  const inline = !message || visibleLength(toggles) + 2 + visibleLength(message) <= width;
+  const lower = inline ? rule : ` ${message} ${paint(color, 'accent', '─'.repeat(Math.max(0, width - visibleLength(message) - 2)))}`;
+  return [...top, rule, header, ...pane, lower, inline ? spread(toggles, message, width) : toggles, keys].map((line) => clip(line, width));
 }
 
 // ---------------------------------------------------------------------------------------

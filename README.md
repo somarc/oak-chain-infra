@@ -96,16 +96,17 @@ oak-chain mock console
 ./console.sh
 ```
 
-The header always shows the runtime root being controlled. Members show process and HTTP state, role, uptime and each node's Aeron view, with a quorum summary above them.
+The header always shows the runtime root being controlled. Members show process and HTTP state, role, uptime, each node's Aeron view, and the JDK and jar (source revision) each one actually runs, with a quorum summary above them; members that run different JDKs or jars are called out. `SERVICES` shows the OPS proxy, blob store and sidecars (sleep guard, watchdog, load observer: `●` running, `✕` died, `○` not started); `SECURITY` shows the token, ingress authentication and verify-on-apply as each member reports them. A `→` line names the one obvious next step, and `?` explains every key and mark.
 
 | Key | Action | Runs |
 |---|---|---|
-| `s` | start the cluster (`f` toggles `--fresh`, `b` toggles `--build`; fresh asks first) | `start-cluster.sh` |
+| `s` | start the cluster (`f` toggles `--fresh`, `b` toggles `--build`, `a` toggles ML-DSA-65 ingress auth; fresh asks first); with every member up, start the services that died | `start-cluster.sh` / `start-services.sh` |
 | `x` | stop everything (asks first) | `stop-cluster.sh` |
 | `↑↓` / `0-4` | select a member | — |
-| `u` / `t` / `r` | start / graceful stop / restart the member | `member.sh start\|stop\|restart N` |
+| `u` / `t` / `r` | start / graceful stop / restart the member, on the cluster's JDK (recorded, else the one its running peers share) | `member.sh start\|stop\|restart N` |
 | `k` | hard-kill the member, a simulated crash (asks first) | `member.sh kill N` |
 | `l` | switch the pane between operation output and the member's log | — |
+| `?` | help: every key and mark | — |
 | `q` | quit; the cluster keeps running | — |
 
 Stopping or restarting a member that would leave fewer than a majority running asks for confirmation first. Only one operation runs at a time.

@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lifecycle/lib/blob-storage.sh"
 # shellcheck source=../lifecycle/lib/validator-auth.sh
 source "$SCRIPT_DIR/../lifecycle/lib/validator-auth.sh"
+# shellcheck source=../lifecycle/lib/java-runtime.sh
+source "$SCRIPT_DIR/../lifecycle/lib/java-runtime.sh"
 
 detect_workspace_root() {
     if [ -n "${OAK_ROOT:-}" ] && [ -d "${OAK_ROOT}/jackrabbit-oak" ]; then
@@ -309,6 +311,24 @@ echo "Validator Auth: token from $(oak_auth_describe)"
 if [ -n "$EXTRA_JAVA_OPTS" ]; then
     echo "Extra JVM Opts: $EXTRA_JAVA_OPTS"
 fi
+# OAK_JAVA_HOME (recorded by start-cluster.sh, restored by member.sh) pins the JDK; else java on PATH runs.
+JAVA_BIN="$(oak_java_bin)"
+if [ -n "${OAK_JAVA_HOME:-}" ]; then
+    if [ ! -x "$JAVA_BIN" ]; then
+        echo "❌ OAK_JAVA_HOME has no bin/java: $OAK_JAVA_HOME"
+        exit 1
+    fi
+    echo "Java: $(oak_java_version "$OAK_JAVA_HOME") ($OAK_JAVA_HOME)"
+else
+    echo "Java: java on PATH"
+fi
+# Aeron ingress authentication: off, or ml-dsa-65 (keys from start-cluster.sh; see IngressAuth).
+ingress_auth_jvm_args=""
+case "${OAK_CONSENSUS_INGRESS_AUTH:-off}" in
+    off) ;;
+    ml-dsa-65) ingress_auth_jvm_args="-Doak.consensus.ingressAuth=ml-dsa-65"; echo "Ingress Auth: ML-DSA-65" ;;
+    *) echo "❌ OAK_CONSENSUS_INGRESS_AUTH must be off or ml-dsa-65, not $OAK_CONSENSUS_INGRESS_AUTH"; exit 1 ;;
+esac
 echo ""
 echo "📦 JAR Files:"
 echo "  Consensus JAR: $JAR_FILE"
@@ -376,7 +396,7 @@ fi
 
 # Run the validator, redirecting output to log file
 # Aeron Cluster requires access to internal Java APIs for Agrona Unsafe access
-exec java \
+exec "$JAVA_BIN" \
   --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED \
   -Dconsensus.enabled=true \
   -Dconsensus.mode=aeron \
@@ -396,6 +416,7 @@ exec java \
   $queue_tuning_jvm_args \
   $rate_limit_jvm_args \
   $aeron_session_jvm_args \
+  $ingress_auth_jvm_args \
   $EXTRA_JAVA_OPTS \
   -jar "$JAR_FILE" \
   --port $HTTP_PORT \

@@ -12,6 +12,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/detach.sh
+source "$SCRIPT_DIR/lib/detach.sh"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-$SCRIPT_DIR/../debug/run-validator-node.sh}"
 CLUSTER_RUNTIME_ROOT="${CLUSTER_RUNTIME_ROOT:-$HOME/oak-chain}"
 PID_DIR="${PID_DIR:-$CLUSTER_RUNTIME_ROOT/pids}"
@@ -20,13 +22,14 @@ LAUNCH_RECORD="$PID_DIR/cluster-launch.env"
 STOP_WAIT_SECONDS="${STOP_WAIT_SECONDS:-30}"
 KILL_WAIT_SECONDS="${KILL_WAIT_SECONDS:-10}"
 STOP_ESCALATE="${STOP_ESCALATE:-true}"
-RECORD_KEYS="OAK_CLUSTER_NAME OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT AERON_DIR_BASE AERON_RAMDISK_ROOT OAK_BLOCKCHAIN_MODE EXTRA_JAVA_OPTS OAK_BLOB_BACKEND OAK_BLOB_FILE_PATH OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256"
+RECORD_KEYS="OAK_CLUSTER_NAME OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT AERON_DIR_BASE AERON_RAMDISK_ROOT OAK_BLOCKCHAIN_MODE EXTRA_JAVA_OPTS OAK_BLOB_BACKEND OAK_BLOB_FILE_PATH OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256 OAK_JAVA_HOME OAK_CONSENSUS_INGRESS_AUTH"
 MEMBERSHIP_KEYS="OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT"
 # The blob store (by name; lib/blob-storage.sh): every member of a cluster reads and writes the same
 # directory, bucket or container. Credentials are never recorded; they come from the environment.
 BLOB_KEYS="OAK_BLOB_BACKEND OAK_BLOB_FILE_PATH OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER"
 # The consensus jar override (path and sha256): a member runs the jar its peers were launched with.
 JAR_KEYS="OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256"
+RUNTIME_KEYS="OAK_JAVA_HOME OAK_CONSENSUS_INGRESS_AUTH"
 
 usage() {
   cat <<EOF
@@ -87,6 +90,14 @@ apply_record_value() {
       echo "❌ $key=$current in your environment, but this cluster was launched with $key=${value:-<unset>}"
       echo "   ($LAUNCH_RECORD). A member must run the jar its peers run. Unset it, or stop the"
       echo "   whole cluster and relaunch it with start-cluster.sh."
+      exit 1
+      ;;
+  esac
+  case " $RUNTIME_KEYS " in
+    *" $key "*)
+      echo "❌ $key=$current in your environment, but this cluster was launched with $key=${value:-<unset>}"
+      echo "   ($LAUNCH_RECORD). A member must run the JDK and ingress mode its peers run. Unset it, or"
+      echo "   stop the whole cluster and relaunch it with start-cluster.sh."
       exit 1
       ;;
   esac
@@ -202,43 +213,6 @@ member_media_dir() {
   echo "${base}-${node}-driver"
 }
 
-launch_detached() {
-  local pid_file="$1" log_file="$2"
-  shift 2
-  mkdir -p "$(dirname "$pid_file")" "$(dirname "$log_file")"
-  if command -v setsid >/dev/null 2>&1; then
-    setsid "$@" >>"$log_file" 2>&1 < /dev/null &
-    echo $! > "$pid_file"
-    return 0
-  fi
-  python3 - "$pid_file" "$log_file" "$@" <<'PY'
-import os
-import sys
-
-pid_file, log_file, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
-if os.fork() > 0:
-    os._exit(0)
-os.setsid()
-pid = os.fork()
-if pid > 0:
-    with open(pid_file, "w", encoding="utf-8") as handle:
-        handle.write(f"{pid}\n")
-    os._exit(0)
-devnull = os.open(os.devnull, os.O_RDONLY)
-os.dup2(devnull, 0)
-with open(log_file, "ab", buffering=0) as log:
-    os.dup2(log.fileno(), 1)
-    os.dup2(log.fileno(), 2)
-os.execvp(cmd[0], cmd)
-PY
-  local remaining=50
-  while [ "$remaining" -gt 0 ] && [ -z "$(read_pid "$pid_file")" ]; do
-    sleep 0.1
-    remaining=$((remaining - 1))
-  done
-  [ -n "$(read_pid "$pid_file")" ]
-}
-
 start_member() {
   local node="$1" pid_file pid port holder media start_log
   pid_file="$(member_pid_file "$node")"
@@ -274,7 +248,10 @@ start_member() {
   if [ -n "${OAK_CONSENSUS_JAR:-}" ]; then
     echo "  Consensus jar: $OAK_CONSENSUS_JAR (sha256 ${OAK_CONSENSUS_JAR_SHA256:-unpinned})"
   fi
-  if ! launch_detached "$pid_file" "$start_log" "$VALIDATOR_SCRIPT" "$node"; then
+  if [ -n "${OAK_JAVA_HOME:-}" ]; then
+    echo "  Java: $OAK_JAVA_HOME"
+  fi
+  if ! oak_detach "$pid_file" "$start_log" "$VALIDATOR_SCRIPT" "$node"; then
     echo "❌ Launch failed for validator-$node; see $start_log"
     return 1
   fi
