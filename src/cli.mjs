@@ -31,12 +31,10 @@ const READ_COMMANDS = {
     queue: { path: '/v1/ops/snapshots/queue' },
     status: { path: '/v1/consensus/status' },
   },
+  // GET /v1/config (contract config.v1): every PID with its properties' type, default, value and source.
   config: {
-    coverage: { path: '/v1/config/osgi/coverage' },
-    delta: { path: '/v1/config/osgi/delta' },
-    schema: { path: '/v1/config/osgi/schema' },
-    show: { path: '/v1/config/osgi' },
-    sources: { path: '/v1/config/osgi/sources' },
+    changed: { path: '/v1/config', transform: (body) => changedConfig(body) },
+    show: { path: '/v1/config' },
   },
   events: {
     recent: { path: '/v1/events/recent' },
@@ -97,6 +95,24 @@ const LAB_SCRIPT_CANDIDATES = {
     ],
   },
 };
+
+// The properties of a /v1/config body that differ from their defaults, per PID; credentials report only
+// whether they are configured. Bodies of another shape are returned as they are.
+export function changedConfig(body) {
+  if (!Array.isArray(body?.pids)) return body;
+  return {
+    contractVersion: body.contractVersion,
+    directory: body.directory ?? null,
+    pids: body.pids
+      .map(({ attributes = [], file, pid }) => ({
+        attributes: attributes.filter((attribute) => attribute.changed)
+          .map(({ configured, id, source, value }) => (configured === undefined ? { id, source, value } : { configured, id, source })),
+        file: file ?? null,
+        pid,
+      }))
+      .filter((entry) => entry.attributes.length > 0),
+  };
+}
 
 function print(text = '') {
   process.stdout.write(text);
@@ -860,7 +876,7 @@ function printHelp() {
   println('  oak-chain peer probe [--base-url URL] [--peer URL]');
   println('  oak-chain proposal status <proposalId> [--base-url URL]');
   println('  oak-chain release-flow show [--base-url URL]');
-  println('  oak-chain config show|schema|sources|coverage|delta [--base-url URL]');
+  println('  oak-chain config show|changed [--base-url URL]   Effective validator configuration (/v1/config); changed: non-defaults only');
   println('  oak-chain events recent [--base-url URL]');
   println('  oak-chain events tail [--base-url URL]');
   println('  oak-chain api get <path> [--base-url URL]');
@@ -950,7 +966,7 @@ export async function main(argv = process.argv.slice(2)) {
     const spec = READ_COMMANDS[group][action];
     await runReadable(`${group} ${action}`, async () => {
       const response = await fetchEndpoint(profile.baseUrl, spec.path, parsed.options);
-      return response.body;
+      return spec.transform ? spec.transform(response.body) : response.body;
     }, parsed.options);
     return;
   }

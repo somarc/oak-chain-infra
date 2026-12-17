@@ -25,6 +25,7 @@ import {
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const memberScript = path.join(repoRoot, 'modes/mock/validators/lifecycle/member.sh');
+const AERON_PID = 'org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig';
 
 async function tempRuntime() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'oak-console-test-'));
@@ -549,7 +550,7 @@ test('members show their JDK and jar, drift is called out, and security reads as
     rejected.members.forEach((member) => { member.security = { status: 401 }; });
     assert.match(render(rejected), /✕ the validators reject this console's token \(HTTP 401\)/);
     const silent = snapshotFor(config, ['up', 'up', 'up']);
-    assert.match(render(silent), /SECURITY\s+— no member answered \/v1\/config\/osgi/);
+    assert.match(render(silent), /SECURITY\s+— no member answered \/v1\/config$/m);
   } finally {
     await rm(root, { force: true, recursive: true });
   }
@@ -582,9 +583,13 @@ test('the pane says when the cluster changed outside the console since its last 
 });
 
 test('help, the ingress toggle and hints guide the next action', async () => {
-  const { config, root } = await baseConfig({ EXTRA_JAVA_OPTS: '-Dfoo=1 -Doak.consensus.ingressAuth=ml-dsa-65 -Dbar=2' });
+  // No mode in the launch record or the environment: what validator-0's config directory sets counts.
+  const root = await tempRuntime();
+  await mkdir(path.join(root, 'validator-0/config'), { recursive: true });
+  await writeFile(path.join(root, `validator-0/config/${AERON_PID}.cfg.json`), '{ "ingressAuth": "ml-dsa-65", "nodeId": 0 }\n');
+  const config = await resolveConsoleConfig({ env: { HOME: '/home/op', CLUSTER_RUNTIME_ROOT: root, EXTRA_JAVA_OPTS: '-Dfoo=1 -Dbar=2' }, repoRoot });
   try {
-    assert.equal(config.next.ingressAuth, 'ml-dsa-65', 'a legacy -D flag counts as the recorded mode');
+    assert.equal(config.next.ingressAuth, 'ml-dsa-65', 'the mode the members\' config sets counts as the recorded mode');
     const ctx = { busy: false, config, snapshot: snapshotFor(config, ['stopped', 'stopped', 'stopped']) };
     let ui = initialUiState();
 
@@ -599,8 +604,7 @@ test('help, the ingress toggle and hints guide the next action', async () => {
     assert.equal(ui.ingress, 'off');
     const start = handleKey(ui, 's', ctx);
     assert.equal(start.action.label, 'start cluster (ingress off)');
-    assert.deepEqual(start.action.env, { EXTRA_JAVA_OPTS: '-Dfoo=1 -Dbar=2', OAK_CONSENSUS_INGRESS_AUTH: 'off' },
-      'the chosen mode replaces the legacy flag, which would otherwise override it');
+    assert.deepEqual(start.action.env, { OAK_CONSENSUS_INGRESS_AUTH: 'off' }, 'the chosen mode goes to the start; JVM options stay as they are');
     assert.equal(start.state.ingress, null, 'the toggle is one-shot: the start records it');
     assert.equal(handleKey(handleKey(ui, 'a', ctx).state, 's', ctx).action.env.OAK_CONSENSUS_INGRESS_AUTH, 'ml-dsa-65');
 
@@ -675,9 +679,10 @@ test('probe reports each member\'s runtime and security with the console token',
       if (url === 'http://127.0.0.1:18090/health') {
         return new Response(JSON.stringify({ blobStoreType: 'file', clusterHealthy: true, currentRole: 'LEADER' }), { status: 200 });
       }
-      if (url === 'http://127.0.0.1:18090/v1/config/osgi') {
+      if (url === 'http://127.0.0.1:18090/v1/config') {
         auth.push(init.headers.Authorization);
-        return new Response(JSON.stringify({ components: { nodeRuntimeTuning: { ingress_auth: 'ml-dsa-65' } } }), { status: 200 });
+        return new Response(JSON.stringify({ contractVersion: 'config.v1', pids: [{ attributes: [{ id: 'ingressAuth', value: 'ml-dsa-65' }], pid: AERON_PID }] }),
+          { status: 200 });
       }
       throw new Error('connection refused');
     };

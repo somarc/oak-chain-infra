@@ -1,5 +1,24 @@
 # Validator Troubleshooting
 
+## Validator configuration
+
+The launchers write each validator's settings to `<store>/config/<PID>.cfg.json` (`src/validator-config.mjs`;
+`README.md`, "Validator configuration"). `oak-chain config show` (or `config changed`) prints what a
+running validator uses.
+
+- `EXTRA_JAVA_OPTS carries validator settings, which the validator no longer reads from -D options`:
+  each listed option names the variable to export instead (`-Doak.sharding.local.prefixes` →
+  `OAK_SHARDING_LOCAL_PREFIXES`, `-Doak.gc.tail.interval.ms` → `OAK_GC_TAIL_INTERVAL_MS`, …). Keep only
+  JVM options in `EXTRA_JAVA_OPTS`. A launch record written before this change may still hold such
+  options: relaunch the cluster with `start-cluster.sh` rather than restarting one member.
+- `Validator configuration: OAK_… must be …`: a variable has a value of the wrong type; fix it in your
+  shell or config pack.
+- `Validator settings are no longer read from -D options: [...]` in a validator log: the validator was
+  started outside these launchers with a removed `-D` option; move it to the `--config` files.
+- `member.sh`: `OAK_SHARDING_…` / `OAK_FEDERATION_…` / `OAK_GC_… in your environment, but this cluster was
+  launched with …`: a member must run its peers' configuration. Unset the variable (the recorded value is
+  used) or relaunch the whole cluster.
+
 ## Blob storage
 
 Validators store binaries in `<runtime root>/blobs` or a cloud bucket/container (`lib/blob-storage.sh`;

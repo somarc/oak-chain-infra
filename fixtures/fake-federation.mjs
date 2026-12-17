@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { namespaceRoot } from '../src/federation-session.mjs';
+import { RECORDED_CONFIG_KEYS } from '../src/mock-console.mjs';
 
 export const A_ID = `0x${'a1'.repeat(32)}`;
 export const B_ID = `0x${'b2'.repeat(32)}`;
@@ -240,9 +241,10 @@ const pidBase = (label) => (label === 'a' ? 40000 : 41000);
 
 // A temporary federation root with launch records, pid files and logs for the fake members, a `ps`
 // stub, and a fake member control that stops/starts a fake member like lifecycle/member.sh would.
-// `start` replaces the fake federation (same { clusters, close } shape); `launchOpts[label]` is
-// appended to that cluster's recorded EXTRA_JAVA_OPTS.
-export async function setupFederation(t, faults, { directory, launchOpts = {}, start = startFederation } = {}) {
+// `start` replaces the fake federation (same { clusters, close } shape); `launchVars[label]` adds or replaces
+// keys of that cluster's launch record (e.g. B's GC profile). The records list every recorded config key, as
+// start-cluster.sh writes them.
+export async function setupFederation(t, faults, { directory, launchVars = {}, start = startFederation } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'oak-fed-test-'));
   const fedRoot = path.join(home, 'oak-chain-federation', '3x2');
   const directoryFile = path.join(fedRoot, 'directory.json');
@@ -260,8 +262,20 @@ export async function setupFederation(t, faults, { directory, launchOpts = {}, s
     const logDir = path.join(runtimeRoot, 'logs');
     await mkdir(pidDir, { recursive: true });
     await mkdir(logDir, { recursive: true });
-    const opts = `-Doak.federation.enterpriseId=${cluster.enterpriseId} -Doak.federation.mode=mock -Doak.federation.registry=static -Doak.federation.directoryFile=${directoryFile} -Doak.federation.pollMs=2000${launchOpts[cluster.label] ? ` ${launchOpts[cluster.label]}` : ''}`;
-    await writeFile(path.join(pidDir, 'cluster-launch.env'), `# test\nOAK_CLUSTER_SIZE=3\nEXTRA_JAVA_OPTS=${opts}\nOAK_CONSENSUS_JAR=${jar}\nOAK_CONSENSUS_JAR_SHA256=${jarSha}\n`);
+    const record = {
+      OAK_CLUSTER_SIZE: '3',
+      ...Object.fromEntries(RECORDED_CONFIG_KEYS.map((key) => [key, ''])),
+      OAK_FEDERATION_DIRECTORY_FILE: directoryFile,
+      OAK_FEDERATION_ENTERPRISE_ID: cluster.enterpriseId,
+      OAK_FEDERATION_MODE: 'mock',
+      OAK_FEDERATION_POLL_MS: '2000',
+      OAK_FEDERATION_REGISTRY: 'static',
+      EXTRA_JAVA_OPTS: '',
+      OAK_CONSENSUS_JAR: jar,
+      OAK_CONSENSUS_JAR_SHA256: jarSha,
+      ...launchVars[cluster.label],
+    };
+    await writeFile(path.join(pidDir, 'cluster-launch.env'), `# test\n${Object.entries(record).map(([key, value]) => `${key}=${value}`).join('\n')}\n`);
     for (let i = 0; i < 3; i += 1) {
       const pid = pidBase(cluster.label) + i;
       commands.set(String(pid), `java -jar ${jar} --port ${cluster.members[i].port} --store ${runtimeRoot}/validator-${i}`);

@@ -5,8 +5,8 @@
 # sit under a protected live root ($HOME/oak-chain plus OAK_PROTECTED_ROOTS, see root-guard.sh):
 # the long-lived user cluster there is never touched by this topology.
 #
-# The root is passed to the validators inside EXTRA_JAVA_OPTS (-Doak.federation.directoryFile=…),
-# which run-validator-node.sh word-splits, so it must be an absolute path without whitespace.
+# The root holds the directory file every validator reads (OAK_FEDERATION_DIRECTORY_FILE). It must be an
+# absolute path without whitespace (it is also word-split by the scripts that list the clusters' paths).
 #
 # Blob storage: each federation cluster has its own bucket/container (FED_3X2_A_BLOB_* and
 # FED_3X2_B_BLOB_*, mapped by config/fed-3x2-cluster-{a,b}.env), distinct from each other and from
@@ -58,7 +58,7 @@ fed_3x2_root_problem() {
     *) echo "the federation root must be an absolute path: $root"; return 0 ;;
   esac
   case "$root" in
-    *[[:space:]]*) echo "the federation root must not contain whitespace (it is passed in EXTRA_JAVA_OPTS): $root"; return 0 ;;
+    *[[:space:]]*) echo "the federation root must not contain whitespace: $root"; return 0 ;;
   esac
   case "/$root/" in
     */../* | */./*) echo "the federation root must not contain . or .. components: $root"; return 0 ;;
@@ -207,26 +207,41 @@ fed_3x2_require_jar() {
 }
 
 # GC overrides for federation cluster B (tests/routing/federation-3x2-gc.sh). config/fed-3x2-cluster-b.env
-# appends fed_3x2_gc_java_opts "$FED_3X2_B_GC_JAVA_OPTS" to cluster B's EXTRA_JAVA_OPTS, so start-cluster.sh
-# records them in the launch record; cluster A always keeps the runtime defaults. The test profile runs
-# tail GC every minute, full GC every two, with Oak's backoff and size-delta guards off, and binary GC
-# marking every minute with a one-minute grace and a 30 s delete delay.
-FED_3X2_GC_TEST_JAVA_OPTS="-Doak.gc.tail.interval.ms=60000 -Doak.gc.full.interval.ms=120000 -Doak.gc.backoff=0 -Doak.gc.estimation.size.delta.bytes=0 -Doak.gc.binary.interval.ms=60000 -Doak.gc.binary.grace.ms=60000 -Doak.gc.binary.delete.delay.ms=30000"
+# applies fed_3x2_gc_settings "$FED_3X2_B_GC": OAK_GC_* variables, which the launcher writes into each member's
+# config and start-cluster.sh records in the launch record, and -Doak.gc.backoff (Oak's own JVM option), which
+# goes into EXTRA_JAVA_OPTS. Cluster A always keeps the runtime defaults. The test profile runs tail GC every
+# minute, full GC every two, with Oak's backoff and size-delta guards off, and binary GC marking every minute
+# with a one-minute grace and a 30 s delete delay.
+FED_3X2_GC_TEST_PROFILE="OAK_GC_TAIL_INTERVAL_MS=60000 OAK_GC_FULL_INTERVAL_MS=120000 OAK_GC_ESTIMATION_SIZE_DELTA_BYTES=0 OAK_GC_BINARY_INTERVAL_MS=60000 OAK_GC_BINARY_GRACE_MS=60000 OAK_GC_BINARY_DELETE_DELAY_MS=30000"
+FED_3X2_GC_TEST_JAVA_OPTS="-Doak.gc.backoff=0"
 
-# fed_3x2_gc_java_opts VALUE: print the JVM options VALUE stands for: nothing for "", the test profile
-# for "test", otherwise VALUE itself. Every option must be -Doak.gc.<name>=<value> (no quotes, spaces
-# or shell characters: run-validator-node.sh word-splits EXTRA_JAVA_OPTS); anything else is refused.
-fed_3x2_gc_java_opts() {
-  local value="$1" token out="" pattern='^-Doak\.gc\.[A-Za-z][A-Za-z.]*=[A-Za-z0-9._-]+$'
+# fed_3x2_gc_settings VALUE: print the settings VALUE stands for, space separated: nothing for "", the test
+# profile (FED_3X2_GC_TEST_PROFILE and FED_3X2_GC_TEST_JAVA_OPTS) for "test", otherwise VALUE itself. Each
+# setting must be OAK_GC_<NAME>=<value> for a GC variable the launcher reads, or -Doak.gc.backoff=<value>
+# (no quotes, spaces or shell characters); anything else is refused.
+fed_3x2_gc_settings() {
+  local value="$1" token out=""
+  local pattern='^(OAK_GC_(ENABLED|TAIL_INTERVAL_MS|FULL_INTERVAL_MS|RETAINED_GENERATIONS|FORCE_TIMEOUT_SECONDS|ESTIMATION_SIZE_DELTA_BYTES|MEMORY_THRESHOLD_PERCENT|BINARY_ENABLED|BINARY_INTERVAL_MS|BINARY_GRACE_MS|BINARY_DELETE_DELAY_MS)|-Doak\.gc\.backoff)=[A-Za-z0-9._-]+$'
   local -a tokens=()
-  if [ "$value" = "test" ]; then value="$FED_3X2_GC_TEST_JAVA_OPTS"; fi
+  if [ "$value" = "test" ]; then value="$FED_3X2_GC_TEST_PROFILE $FED_3X2_GC_TEST_JAVA_OPTS"; fi
   read -r -a tokens <<<"$value" || true
   for token in ${tokens[@]+"${tokens[@]}"}; do
     if ! [[ "$token" =~ $pattern ]]; then
-      echo "❌ Refusing federation 3x2: GC option '$token' is not -Doak.gc.<name>=<value> (FED_3X2_B_GC_JAVA_OPTS)" >&2
+      echo "❌ Refusing federation 3x2: GC setting '$token' is not OAK_GC_<NAME>=<value> or -Doak.gc.backoff=<value> (FED_3X2_B_GC)" >&2
       return 1
     fi
     out="${out:+$out }$token"
   done
   printf '%s' "$out"
+}
+
+# fed_3x2_refuse_old_gc_variable: FED_3X2_B_GC_JAVA_OPTS carried -Doak.gc.* options, which validators no
+# longer read; refuse it rather than launch cluster B without the GC settings it asks for.
+fed_3x2_refuse_old_gc_variable() {
+  if [ -n "${FED_3X2_B_GC_JAVA_OPTS:-}" ]; then
+    echo "❌ Refusing federation 3x2: FED_3X2_B_GC_JAVA_OPTS is replaced by FED_3X2_B_GC (test, or OAK_GC_<NAME>=<value>" >&2
+    echo "   settings and -Doak.gc.backoff=<value>). Unset FED_3X2_B_GC_JAVA_OPTS." >&2
+    return 1
+  fi
+  return 0
 }

@@ -14,12 +14,14 @@ const lifecycleDir = path.join(repoRoot, 'modes/mock/validators/lifecycle');
 
 const VARS = ['FED_3X2_ROOT', 'CLUSTER_RUNTIME_ROOT', 'PID_DIR', 'LOG_DIR', 'AERON_DIR_BASE', 'CLUSTER_WALLET_FILE', 'OAK_CLUSTER_NAME',
   'OAK_CLUSTER_SIZE', 'OAK_VALIDATOR_HTTP_BASE_PORT', 'OAK_VALIDATOR_HTTP_PORT_STEP', 'AERON_CLUSTER_BASE_PORT', 'OPS_PROXY_PORT',
-  'EXTRA_JAVA_OPTS', 'FED_3X2_DIRECTORY_FILE', 'FED_3X2_ENTERPRISE_ID', 'OAK_BLOB_AWS_BUCKET', 'OAK_BLOB_AZURE_CONTAINER'];
+  'EXTRA_JAVA_OPTS', 'FED_3X2_DIRECTORY_FILE', 'FED_3X2_ENTERPRISE_ID', 'OAK_BLOB_AWS_BUCKET', 'OAK_BLOB_AZURE_CONTAINER',
+  'OAK_FEDERATION_ENTERPRISE_ID', 'OAK_FEDERATION_MODE', 'OAK_FEDERATION_REGISTRY', 'OAK_FEDERATION_DIRECTORY_FILE', 'OAK_FEDERATION_POLL_MS',
+  'OAK_SHARDING_LOCAL_PREFIXES', 'OAK_SHARDING_REMOTE_ROUTES', 'OAK_GC_ENABLED'];
 
 // Source mock.env and one cluster file exactly as the wrappers do; print the result as JSON.
 function loadPack(file, env) {
   const script = `set -euo pipefail; set -a; source "$1/mock.env"; source "$1/$2"; set +a
-node -e 'const o={}; for (const k of process.argv.slice(1)) o[k]=process.env[k]; console.log(JSON.stringify(o))' ${VARS.join(' ')}`;
+node -e 'const o={}; for (const k of process.argv.slice(1)) o[k]=process.env[k] ?? null; console.log(JSON.stringify(o))' ${VARS.join(' ')}`;
   const result = spawnSync('bash', ['-c', script, 'pack', configDir, file], { encoding: 'utf8', env });
   return { ...result, vars: result.status === 0 ? JSON.parse(result.stdout) : null };
 }
@@ -64,6 +66,8 @@ test('fed-3x2 cluster ports never overlap each other, the 3x2 pack, or the reser
     const legacyB = loadPack('3x2-cluster-b.env', cleanEnv(home));
     const legacy = new Set([...ports(legacyA.vars), ...ports(legacyB.vars)]);
     assert.deepEqual([...pa, ...pb].filter((p) => legacy.has(p)), [], 'can run next to the 3x2 sharding pack');
+    assert.deepEqual([legacyA.vars.OAK_SHARDING_LOCAL_PREFIXES, legacyA.vars.OAK_SHARDING_REMOTE_ROUTES], ['00-7f', '80-ff=http://127.0.0.1:8190']);
+    assert.deepEqual([legacyB.vars.OAK_SHARDING_LOCAL_PREFIXES, legacyB.vars.OAK_SHARDING_REMOTE_ROUTES], ['80-ff', '00-7f=http://127.0.0.1:8090']);
 
     assert.equal(a.vars.OAK_VALIDATOR_HTTP_BASE_PORT, '8290');
     assert.equal(a.vars.AERON_CLUSTER_BASE_PORT, '9800');
@@ -90,16 +94,28 @@ test('fed-3x2 roots live under the federation root, outside $HOME/oak-chain, and
         assert.ok(vars[key].startsWith(`${fedRoot}/`), `${key}=${vars[key]}`);
         assert.ok(!`${vars[key]}/`.startsWith(`${home}/oak-chain/`), `${key} outside $HOME/oak-chain`);
       }
-      assert.doesNotMatch(vars.EXTRA_JAVA_OPTS, /oak\.sharding\./, 'the directory replaces static shard routes');
-      assert.match(vars.EXTRA_JAVA_OPTS, /-Doak\.federation\.mode=mock -Doak\.federation\.registry=static /);
-      assert.ok(vars.EXTRA_JAVA_OPTS.includes(`-Doak.federation.directoryFile=${fedRoot}/directory.json`));
-      assert.match(vars.EXTRA_JAVA_OPTS, /-Doak\.federation\.pollMs=2000$/);
+      assert.equal(vars.OAK_SHARDING_LOCAL_PREFIXES, null, 'the directory replaces static shard routes');
+      assert.equal(vars.OAK_SHARDING_REMOTE_ROUTES, null);
+      assert.equal(vars.OAK_FEDERATION_MODE, 'mock');
+      assert.equal(vars.OAK_FEDERATION_REGISTRY, 'static');
+      assert.equal(vars.OAK_FEDERATION_DIRECTORY_FILE, `${fedRoot}/directory.json`);
+      assert.equal(vars.OAK_FEDERATION_POLL_MS, '2000');
+      assert.equal(vars.EXTRA_JAVA_OPTS, '', 'JVM options only, and none by default');
     }
     assert.equal(a.FED_3X2_DIRECTORY_FILE, b.FED_3X2_DIRECTORY_FILE);
     assert.equal(a.FED_3X2_ENTERPRISE_ID, `0x${'a1'.repeat(32)}`);
     assert.equal(b.FED_3X2_ENTERPRISE_ID, `0x${'b2'.repeat(32)}`);
-    assert.ok(a.EXTRA_JAVA_OPTS.includes(`-Doak.federation.enterpriseId=0x${'a1'.repeat(32)} `));
-    assert.ok(b.EXTRA_JAVA_OPTS.includes(`-Doak.federation.enterpriseId=0x${'b2'.repeat(32)} `));
+    assert.equal(a.OAK_FEDERATION_ENTERPRISE_ID, `0x${'a1'.repeat(32)}`);
+    assert.equal(b.OAK_FEDERATION_ENTERPRISE_ID, `0x${'b2'.repeat(32)}`);
+
+    // Shard routes, GC overrides and JVM options from the shell never reach a federation cluster.
+    const shell = { EXTRA_JAVA_OPTS: '-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005',
+      OAK_GC_ENABLED: 'false', OAK_SHARDING_LOCAL_PREFIXES: '00-7f', OAK_SHARDING_REMOTE_ROUTES: '80-ff=http://127.0.0.1:8190' };
+    for (const file of ['fed-3x2-cluster-a.env', 'fed-3x2-cluster-b.env']) {
+      const isolated = loadPack(file, cleanEnv(home, shell)).vars;
+      assert.deepEqual([isolated.OAK_SHARDING_LOCAL_PREFIXES, isolated.OAK_SHARDING_REMOTE_ROUTES, isolated.OAK_GC_ENABLED, isolated.EXTRA_JAVA_OPTS],
+        [null, null, null, ''], file);
+    }
 
     const custom = loadPack('fed-3x2-cluster-b.env', cleanEnv(home, { FED_3X2_ROOT: path.join(home, 'elsewhere/fed') })).vars;
     assert.equal(custom.CLUSTER_RUNTIME_ROOT, path.join(home, 'elsewhere/fed/cluster-b'));

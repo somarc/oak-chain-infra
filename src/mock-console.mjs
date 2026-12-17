@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
-import { createRuntimeDescriber, probeSecurity, trustedKeyCount } from './cluster-runtime.mjs';
+import { configuredIngressAuth, createRuntimeDescriber, probeSecurity, trustedKeyCount } from './cluster-runtime.mjs';
 import { flag, option } from './ops-tui.mjs';
 import { validatorAuthToken } from './validator-auth.mjs';
 
@@ -119,10 +119,20 @@ const MEMBERSHIP_KEYS = [
   ['AERON_CLUSTER_BASE_PORT', 'aeronBase'],
 ];
 
+// The validator settings start-cluster.sh records (OAK_LAUNCH_CONFIG_KEYS in lifecycle/lib/launch-record.sh):
+// sharding, federation and GC. member.sh refuses a restart whose environment sets one differently.
+export const RECORDED_CONFIG_KEYS = Object.freeze([
+  'OAK_SHARDING_LOCAL_PREFIXES', 'OAK_SHARDING_REMOTE_ROUTES',
+  'OAK_FEDERATION_ENTERPRISE_ID', 'OAK_FEDERATION_MODE', 'OAK_FEDERATION_REGISTRY', 'OAK_FEDERATION_DIRECTORY_FILE', 'OAK_FEDERATION_POLL_MS',
+  'OAK_GC_ENABLED', 'OAK_GC_TAIL_INTERVAL_MS', 'OAK_GC_FULL_INTERVAL_MS', 'OAK_GC_RETAINED_GENERATIONS', 'OAK_GC_FORCE_TIMEOUT_SECONDS',
+  'OAK_GC_ESTIMATION_SIZE_DELTA_BYTES', 'OAK_GC_MEMORY_THRESHOLD_PERCENT',
+  'OAK_GC_BINARY_ENABLED', 'OAK_GC_BINARY_INTERVAL_MS', 'OAK_GC_BINARY_GRACE_MS', 'OAK_GC_BINARY_DELETE_DELAY_MS',
+]);
+
 // Launch-record keys the lifecycle scripts consume. When the environment leaves one unset, the
 // scripts this console runs get the running cluster's recorded value, so a member restart or a
-// cluster start relaunches what is running: same ports and Aeron dirs, and the same sharding
-// flags (EXTRA_JAVA_OPTS) instead of an unsharded member. Format: lifecycle/lib/launch-record.sh.
+// cluster start relaunches what is running: same ports and Aeron dirs, and the same sharding,
+// federation and GC settings instead of an unsharded member. Format: lifecycle/lib/launch-record.sh.
 const RESTORED_LAUNCH_KEYS = [
   'OAK_CLUSTER_NAME',
   'OAK_VALIDATOR_HTTP_BASE_PORT',
@@ -145,8 +155,8 @@ const RESTORED_LAUNCH_KEYS = [
   // The JDK and the ingress authentication mode every member was launched with.
   'OAK_JAVA_HOME',
   'OAK_CONSENSUS_INGRESS_AUTH',
+  ...RECORDED_CONFIG_KEYS,
 ];
-const INGRESS_IN_OPTS = /(?:^|\s)-Doak\.consensus\.ingressAuth=(\S+)/;
 
 // "file ~/oak-chain/blobs", "aws:bucket", "aws:bucket@endpoint" or "azure:container" from the environment
 // or the launch record; "unset" when OAK_BLOB_BACKEND is missing. Names only: credentials are never read here.
@@ -220,10 +230,12 @@ export async function resolveConsoleConfig({ options = {}, env = process.env, re
     step: Number(pick('OAK_VALIDATOR_HTTP_PORT_STEP', 2)) || 2,
     walletFile: env.CLUSTER_WALLET_FILE || path.join(runtimeRoot, 'cluster-keystore.properties'),
     trustedKeysFile: path.join(runtimeRoot, 'pq-trusted-keys.txt'),
-    // What a start launches unless toggled: the recorded (or exported) JDK, jar and ingress mode.
+    // What a start launches unless toggled: the recorded (or exported) JDK, jar and ingress mode. A record
+    // without the mode falls back to what validator-0's config directory sets.
     next: {
       ingressAuth: pick('OAK_CONSENSUS_INGRESS_AUTH', '')
-        || (INGRESS_IN_OPTS.exec(pick('EXTRA_JAVA_OPTS', ''))?.[1] ?? 'off'),
+        || (await configuredIngressAuth(path.join(runtimeRoot, 'validator-0', 'config')))
+        || 'off',
       jar: pick('OAK_CONSENSUS_JAR', ''),
       javaHome: pick('OAK_JAVA_HOME', ''),
     },
@@ -243,8 +255,13 @@ export async function resolveConsoleConfig({ options = {}, env = process.env, re
 
   if (env.EXTRA_JAVA_OPTS && launch.EXTRA_JAVA_OPTS && env.EXTRA_JAVA_OPTS !== launch.EXTRA_JAVA_OPTS) {
     config.warnings.push(
-      'EXTRA_JAVA_OPTS differs from the running cluster\'s launch record; restarted members would get a different shard map',
+      'EXTRA_JAVA_OPTS differs from the running cluster\'s launch record; restarted members would get other JVM options',
     );
+  }
+  for (const key of RECORDED_CONFIG_KEYS) {
+    if (env[key] && key in launch && env[key] !== launch[key]) {
+      config.warnings.push(`${key}=${env[key]} differs from the running cluster's launch record (${launch[key] || 'unset'}); member restarts will be refused`);
+    }
   }
 
   config.childEnv = {
@@ -536,12 +553,8 @@ function reduceKey(state, key, ctx) {
       // before a --fresh on the protected live root (OAK_ALLOW_LIVE_ROOT=1, this run only).
       const env = {};
       if (state.fresh) env.OAK_ALLOW_LIVE_ROOT = '1';
-      if (state.ingress) {
-        // The chosen mode goes in as OAK_CONSENSUS_INGRESS_AUTH (recorded); a legacy -D flag would override it.
-        env.OAK_CONSENSUS_INGRESS_AUTH = state.ingress;
-        const opts = config.extraJavaOpts.replace(INGRESS_IN_OPTS, ' ').replace(/\s+/g, ' ').trim();
-        if (opts !== config.extraJavaOpts.trim()) env.EXTRA_JAVA_OPTS = opts;
-      }
+      // The chosen mode goes in as OAK_CONSENSUS_INGRESS_AUTH: written to every member's config and recorded.
+      if (state.ingress) env.OAK_CONSENSUS_INGRESS_AUTH = state.ingress;
       const action = runAction(
         `start cluster${state.fresh ? ' (fresh)' : ''}${state.build ? ' + build' : ''}${state.ingress ? ` (ingress ${state.ingress})` : ''}`,
         'start-cluster.sh',
@@ -680,7 +693,7 @@ export function runtimeDrift(snapshot) {
 function securityLine(color, snapshot) {
   const label = paint(color, 'bold', ' SECURITY ');
   const answers = snapshot.members.filter((member) => member.security);
-  if (answers.length === 0) return `${label} ${paint(color, 'dim', '— no member answered /v1/config/osgi')}`;
+  if (answers.length === 0) return `${label} ${paint(color, 'dim', '— no member answered /v1/config')}`;
   const rejected = answers.filter((member) => member.security.status !== 200);
   if (rejected.length === answers.length) {
     return `${label} ${paint(color, 'red', `✕ the validators reject this console's token (HTTP ${rejected[0].security.status})`)}`;
@@ -776,7 +789,7 @@ function helpLines() {
     '',
     'STATES    ● up   ◌ starting   ◐ unhealthy   ▲ untracked (answers, no pid file)   ✕ crashed   ○ stopped',
     'SERVICES  ● running   ✕ down (died; s starts it)   ○ off (not started)',
-    'SECURITY  token, ingress auth and verify-on-apply as each member reports them (/v1/config/osgi)',
+    'SECURITY  token, ingress auth and verify-on-apply as each member reports them (/v1/config)',
     'jdk, jar  what each running member executes: its java binary and the jar\'s source revision',
   ];
 }

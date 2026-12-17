@@ -7,6 +7,8 @@ set -e
 
 # Get script directory and find workspace root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Writes the validator's <PID>.cfg.json files (the validator reads no -D option of its own).
+CONFIG_WRITER="$SCRIPT_DIR/../../../../src/validator-config.mjs"
 # shellcheck source=../../../mock/validators/lifecycle/lib/blob-storage.sh
 source "$SCRIPT_DIR/../../../mock/validators/lifecycle/lib/blob-storage.sh"
 # shellcheck source=../lifecycle/lib/validator-auth.sh
@@ -179,6 +181,8 @@ fi
 
 # Store directory for this node
 STORE_DIR="$HOME/oak-chain/validator-$NODE_ID"
+# Its configuration: rewritten from this launch's settings on every start.
+CONFIG_DIR="$STORE_DIR/config"
 
 # Create store directory
 mkdir -p "$STORE_DIR"
@@ -204,46 +208,22 @@ LOG_FILE="$LOG_DIR/validator-$NODE_ID.log"
 CLUSTER_BASE_PORT=9000
 AERON_DIR_BASE="$(resolve_aeron_dir_base)"
 AERON_DIR="${AERON_DIR:-${AERON_DIR_BASE}-${NODE_ID}-driver}"
-HEALTH_PEER_PROBE_MODE="${OAK_HEALTH_PEER_PROBE_MODE:-http}"
+# The OAK_* variables below are read by src/validator-config.mjs; exported with this launcher's defaults.
+export OAK_HEALTH_PEER_PROBE_MODE="${OAK_HEALTH_PEER_PROBE_MODE:-http}"
 AERON_SOCKET_SNDBUF="${AERON_SOCKET_SNDBUF:-16384}"
 AERON_SOCKET_RCVBUF="${AERON_SOCKET_RCVBUF:-16384}"
 AERON_RCV_INITIAL_WINDOW="${AERON_RCV_INITIAL_WINDOW:-16384}"
-PROPOSAL_BATCH_MAX="${OAK_PROPOSAL_BATCH_MAX:-25}"
-PROPOSAL_FINALIZATION_CHUNK_SIZE="${OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE:-25}"
-PROPOSAL_FINALIZATION_CHUNK_DELAY_MS="${OAK_PROPOSAL_FINALIZATION_CHUNK_DELAY_MS:-0}"
-CONSENSUS_MAX_PENDING_MESSAGES="${OAK_CONSENSUS_MAX_PENDING_MESSAGES:-10000}"
-CONSENSUS_BACKPRESSURE_TIMEOUT_MS="${OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS:-30000}"
-OAK_CLUSTER_MAX_CONCURRENT_SESSIONS="${OAK_CLUSTER_MAX_CONCURRENT_SESSIONS:-0}"
-PROPOSAL_PERSISTENCE_ENABLED="${OAK_PROPOSAL_PERSISTENCE_ENABLED:-true}"
-PROPOSAL_PERSISTENCE_FLUSH_MS="${OAK_PROPOSAL_PERSISTENCE_FLUSH_MS:-1000}"
-PROPOSAL_PERSISTENCE_FLUSH_BATCH="${OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH:-500}"
-QUEUE_TUNING_SYSTEM_PROP_FALLBACK="${OAK_QUEUE_TUNING_SYSTEM_PROP_FALLBACK:-true}"
+export OAK_PROPOSAL_BATCH_MAX="${OAK_PROPOSAL_BATCH_MAX:-25}"
+export OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE="${OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE:-25}"
+export OAK_PROPOSAL_FINALIZATION_CHUNK_DELAY_MS="${OAK_PROPOSAL_FINALIZATION_CHUNK_DELAY_MS:-0}"
+export OAK_CONSENSUS_MAX_PENDING_MESSAGES="${OAK_CONSENSUS_MAX_PENDING_MESSAGES:-10000}"
+export OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS="${OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS:-30000}"
+# 0: Aeron's default session limit.
+export OAK_CLUSTER_MAX_CONCURRENT_SESSIONS="${OAK_CLUSTER_MAX_CONCURRENT_SESSIONS:-0}"
+export OAK_PROPOSAL_PERSISTENCE_ENABLED="${OAK_PROPOSAL_PERSISTENCE_ENABLED:-true}"
+export OAK_PROPOSAL_PERSISTENCE_FLUSH_MS="${OAK_PROPOSAL_PERSISTENCE_FLUSH_MS:-1000}"
+export OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH="${OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH:-500}"
 mkdir -p "$(dirname "$AERON_DIR_BASE")"
-
-write_queue_tuning_osgi_cfg() {
-    local store_dir="$1"
-    local config_dir="$store_dir/config"
-    local cfg_path="$config_dir/org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningService.cfg"
-
-    mkdir -p "$config_dir"
-    cat > "$cfg_path" <<EOF
-confirmation_timeout_ms=300000
-restore_timeout_ms=300000
-max_message_batch=${PROPOSAL_BATCH_MAX}
-max_retry_count=5
-finalization_chunk_size=${PROPOSAL_FINALIZATION_CHUNK_SIZE}
-finalization_chunk_delay_ms=${PROPOSAL_FINALIZATION_CHUNK_DELAY_MS}
-verifier_threads=1
-processed_retention_ms=600000
-persistence_enabled=${PROPOSAL_PERSISTENCE_ENABLED}
-persistence_flush_interval_ms=${PROPOSAL_PERSISTENCE_FLUSH_MS}
-persistence_flush_batch=${PROPOSAL_PERSISTENCE_FLUSH_BATCH}
-max_pending_messages=${CONSENSUS_MAX_PENDING_MESSAGES}
-backpressure_timeout_ms=${CONSENSUS_BACKPRESSURE_TIMEOUT_MS}
-backpressure_park_nanos=1000000
-EOF
-    echo "$cfg_path"
-}
 
 # Build list of peer URLs from cluster size and node id
 if [ "$NODE_ID" -ge "$AERON_CLUSTER_SIZE" ]; then
@@ -293,6 +273,12 @@ get_jar_timestamp() {
 }
 
 JAR_MODIFIED=$(get_jar_timestamp "$JAR_FILE")
+# A jar from before validators read <store>/config ignores --config and would start without its membership.
+if ! grep -aqF 'org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class' "$JAR_FILE"; then
+    echo "❌ ERROR: $JAR_FILE predates validator configuration files: it would ignore --config."
+    echo "   Rebuild oak-segment-consensus, or relaunch the whole cluster with a jar that reads them."
+    exit 1
+fi
 AGENTIC_JAR_MODIFIED=$(get_jar_timestamp "$AGENTIC_JAR_FILE")
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -300,6 +286,7 @@ echo "🚀 Starting Validator Node $NODE_ID"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "HTTP Port: $HTTP_PORT"
 echo "Store Dir: $STORE_DIR"
+echo "Config Dir: $CONFIG_DIR"
 echo "Aeron Dir: $AERON_DIR"
 if [ -n "${AERON_RAMDISK_ROOT:-}" ]; then
     echo "Aeron Storage: ramdisk root=${AERON_RAMDISK_ROOT}"
@@ -309,10 +296,9 @@ fi
 echo "Peers: $PEERS"
 echo "Cluster Size: $AERON_CLUSTER_SIZE"
 echo "Log File: $LOG_FILE"
-echo "Queue Tuning (target): persistence.enabled=$PROPOSAL_PERSISTENCE_ENABLED, flush.ms=$PROPOSAL_PERSISTENCE_FLUSH_MS, flush.batch=$PROPOSAL_PERSISTENCE_FLUSH_BATCH, batch.max=$PROPOSAL_BATCH_MAX, finalization.chunk.size=$PROPOSAL_FINALIZATION_CHUNK_SIZE, finalization.chunk.delay.ms=$PROPOSAL_FINALIZATION_CHUNK_DELAY_MS, max.pending.messages=$CONSENSUS_MAX_PENDING_MESSAGES, backpressure.timeout.ms=$CONSENSUS_BACKPRESSURE_TIMEOUT_MS"
+echo "Queue Tuning: persistence.enabled=$OAK_PROPOSAL_PERSISTENCE_ENABLED, persistence.flush.interval.ms=$OAK_PROPOSAL_PERSISTENCE_FLUSH_MS, persistence.flush.batch=$OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH, max.message.batch=$OAK_PROPOSAL_BATCH_MAX, finalization.chunk.size=$OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE, finalization.chunk.delay.ms=$OAK_PROPOSAL_FINALIZATION_CHUNK_DELAY_MS, max.pending.messages=$OAK_CONSENSUS_MAX_PENDING_MESSAGES, backpressure.timeout.ms=$OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS"
 echo "Aeron Max Concurrent Sessions: $OAK_CLUSTER_MAX_CONCURRENT_SESSIONS"
-echo "Queue Tuning JVM fallback: $QUEUE_TUNING_SYSTEM_PROP_FALLBACK"
-echo "Peer Probe Mode: $HEALTH_PEER_PROBE_MODE"
+echo "Peer Probe Mode: $OAK_HEALTH_PEER_PROBE_MODE"
 echo ""
 echo "📦 JAR Files:"
 echo "  Consensus JAR: $JAR_FILE"
@@ -333,11 +319,11 @@ fi
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
-# The validator reads OAK_BLOB_* (and the AWS SDK's AWS_*) from the environment it inherits:
-# no blob setting is passed as a -D option, so no secret shows up in ps.
+# Blob credentials (and the AWS SDK's AWS_*) stay in the environment the validator inherits: the config
+# holds only $[env:…] references to them, and no secret is passed as a -D option, so none shows up in ps.
 oak_blob_default_local "$HOME/oak-chain"
 echo "Blob Storage: $(oak_blob_describe)"
-# The validator reads OAK_VALIDATOR_AUTH_TOKEN from the environment; launchers have exported it already.
+# The config references $[env:OAK_VALIDATOR_AUTH_TOKEN]; launchers have exported it already.
 if ! oak_auth_ensure || ! oak_auth_refuse_token_java_opts "$EXTRA_JAVA_OPTS"; then
     exit 1
 fi
@@ -346,40 +332,33 @@ if ! oak_blob_require; then
     exit 1
 fi
 
-QUEUE_TUNING_CFG_PATH="$(write_queue_tuning_osgi_cfg "$STORE_DIR")"
-echo "Queue Tuning OSGi cfg: $QUEUE_TUNING_CFG_PATH"
-
-queue_tuning_jvm_args=""
-if [ "$QUEUE_TUNING_SYSTEM_PROP_FALLBACK" = "true" ]; then
-    queue_tuning_jvm_args="-Doak.proposal.persistence.enabled=$PROPOSAL_PERSISTENCE_ENABLED -Doak.proposal.persistence.flush.ms=$PROPOSAL_PERSISTENCE_FLUSH_MS -Doak.proposal.persistence.flush.batch=$PROPOSAL_PERSISTENCE_FLUSH_BATCH -Doak.proposal.batch.max=$PROPOSAL_BATCH_MAX -Doak.proposal.finalization.chunk.size=$PROPOSAL_FINALIZATION_CHUNK_SIZE -Doak.proposal.finalization.chunk.delay.ms=$PROPOSAL_FINALIZATION_CHUNK_DELAY_MS -Doak.consensus.max.pending.messages=$CONSENSUS_MAX_PENDING_MESSAGES -Doak.consensus.backpressure.timeout.ms=$CONSENSUS_BACKPRESSURE_TIMEOUT_MS"
+# Every validator setting goes into $CONFIG_DIR: this launcher's membership, ports and buffers plus the OAK_*
+# variables src/validator-config.mjs reads (blockchain mode, contract, RPC URL as a reference, blob store, queue).
+if ! command -v node >/dev/null 2>&1; then
+    echo "❌ node is required to write the validator configuration ($CONFIG_WRITER)"
+    exit 1
 fi
-
-aeron_session_jvm_args=""
-if [ "${OAK_CLUSTER_MAX_CONCURRENT_SESSIONS:-0}" -gt 0 ] 2>/dev/null; then
-    aeron_session_jvm_args="-Doak.cluster.max.concurrent.sessions=$OAK_CLUSTER_MAX_CONCURRENT_SESSIONS"
+if ! node "$CONFIG_WRITER" write "$CONFIG_DIR" \
+    --node-id "$NODE_ID" \
+    --hostnames "$HOSTNAMES" \
+    --base-port "$CLUSTER_BASE_PORT" \
+    --self-url "http://localhost:$HTTP_PORT" \
+    --peers "$PEERS" \
+    --socket-send-buffer "$AERON_SOCKET_SNDBUF" \
+    --socket-receive-buffer "$AERON_SOCKET_RCVBUF" \
+    --wallet-keystore "$STORE_DIR/validator-keystore.properties" \
+    --java-opts "${EXTRA_JAVA_OPTS:-}"; then
+    exit 1
 fi
 
 # Run the validator, redirecting output to log file
 # Aeron Cluster requires access to internal Java APIs for Agrona Unsafe access
 java \
   --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED \
-  -Dconsensus.enabled=true \
-  -Dconsensus.mode=aeron \
-  -Dconsensus.self.url="http://localhost:$HTTP_PORT" \
-  -Dconsensus.peers="$PEERS" \
-  -Daeron.cluster.nodeId=$NODE_ID \
-  -Daeron.cluster.hostnames="$HOSTNAMES" \
-  -Daeron.cluster.basePort=$CLUSTER_BASE_PORT \
   -Daeron.dir="$AERON_DIR_BASE" \
-  -Daeron.dir.name="$AERON_DIR" \
-  -Daeron.socket.so_sndbuf="$AERON_SOCKET_SNDBUF" \
-  -Daeron.socket.so_rcvbuf="$AERON_SOCKET_RCVBUF" \
   -Daeron.rcv.initial.window.length="$AERON_RCV_INITIAL_WINDOW" \
-  -Dwallet.keystore.path="$STORE_DIR/validator-keystore.properties" \
-  -Doak.health.peerProbeMode="$HEALTH_PEER_PROBE_MODE" \
-  $queue_tuning_jvm_args \
-  $aeron_session_jvm_args \
   -jar "$JAR_FILE" \
   --port $HTTP_PORT \
   --store "$STORE_DIR" \
+  --config "$CONFIG_DIR" \
   >> "$LOG_FILE" 2>&1

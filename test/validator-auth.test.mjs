@@ -128,6 +128,9 @@ test('start-cluster.sh hands every validator the token and records only its sour
   const tree = path.join(dir, 'modes/mock/validators');
   await mkdir(tree, { recursive: true });
   for (const sub of ['lifecycle', 'debug', 'monitoring']) await cp(path.join(validatorsDir, sub), path.join(tree, sub), { recursive: true });
+  // start-cluster.sh checks EXTRA_JAVA_OPTS with the repo's validator config writer (../../../../src from lifecycle/).
+  await mkdir(path.join(dir, 'src'), { recursive: true });
+  await cp(path.join(repoRoot, 'src/validator-config.mjs'), path.join(dir, 'src/validator-config.mjs'));
   const marker = path.join(dir, 'launched.txt');
   await writeFile(path.join(tree, 'debug/run-validator-node.sh'),
     `#!/bin/bash\necho "node=$1 token=\${OAK_VALIDATOR_AUTH_TOKEN:+set}" >> "${marker}"\n`);

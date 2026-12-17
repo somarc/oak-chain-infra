@@ -101,11 +101,12 @@ still routes to the same shard; roles therefore use distinct first bytes.
   for remote paths, so absence would otherwise pass vacuously.
 - `routing/federation-3x2-smoke.sh`
   - Enterprise-federation proof on the `fed-3x2` topology (two clusters, one
-    enterprise each, a static-file directory instead of `oak.sharding.*`
+    enterprise each, a static-file directory instead of `OAK_SHARDING_*`
     routes). Needs a jar from `jackrabbit-oak` `feature/enterprise-federation`.
   - Assumes both clusters run (`../lifecycle/start-fed-3x2.sh`); never starts,
     stops or signals anything. It writes the shared directory file itself.
-  - Phases: P0 preflight (members up, pids, one jar sha256, launch flags),
+  - Phases: P0 preflight (members up, pids, one jar sha256, the launch
+    record's `OAK_FEDERATION_*` and no `OAK_SHARDING_*`),
     P1 charter (one charterDigest and clusterId per cluster,
     `charterMatchesConfig`, different clusterIds; `400
     namespace_requires_federation` before any directory), P2 directory epoch
@@ -167,18 +168,19 @@ still routes to the same shard; roles therefore use distinct first bytes.
     against `fixtures/fake-gc-federation.mjs`).
   - Launch: cluster B with the GC test profile, cluster A on the defaults,
     then the smoke (it commits the directory in which B owns nsB1):
-    `FED_3X2_B_GC_JAVA_OPTS=test OAK_CONSENSUS_JAR=… ../lifecycle/start-fed-3x2.sh --fresh`.
-    The profile (`FED_3X2_GC_TEST_JAVA_OPTS`, `lifecycle/lib/fed-3x2.sh`):
-    `oak.gc.tail.interval.ms=60000`, `oak.gc.full.interval.ms=120000`,
-    `oak.gc.backoff=0`, `oak.gc.estimation.size.delta.bytes=0`,
-    `oak.gc.binary.interval.ms=60000`, `oak.gc.binary.grace.ms=60000`,
-    `oak.gc.binary.delete.delay.ms=30000`. It is in B's launch record; a
-    `member.sh` restart of a B member under `config/fed-3x2-cluster-b.env`
-    needs the same `FED_3X2_B_GC_JAVA_OPTS` (the environment's
-    `EXTRA_JAVA_OPTS` wins over the record's). The scenario itself never
-    starts, stops or signals anything.
+    `FED_3X2_B_GC=test OAK_CONSENSUS_JAR=… ../lifecycle/start-fed-3x2.sh --fresh`.
+    The profile (`FED_3X2_GC_TEST_PROFILE` and `FED_3X2_GC_TEST_JAVA_OPTS`,
+    `lifecycle/lib/fed-3x2.sh`): `OAK_GC_TAIL_INTERVAL_MS=60000`,
+    `OAK_GC_FULL_INTERVAL_MS=120000`, `OAK_GC_ESTIMATION_SIZE_DELTA_BYTES=0`,
+    `OAK_GC_BINARY_INTERVAL_MS=60000`, `OAK_GC_BINARY_GRACE_MS=60000`,
+    `OAK_GC_BINARY_DELETE_DELAY_MS=30000`, which the launcher writes into each
+    B member's configuration, and the JVM option `-Doak.gc.backoff=0`. All are
+    in B's launch record; a `member.sh` restart of a B member restores them
+    and refuses `OAK_GC_*` in the environment that differ (under
+    `config/fed-3x2-cluster-b.env`, set the same `FED_3X2_B_GC`). The
+    scenario itself never starts, stops or signals anything.
   - G0 preflight: six members up, one jar; B's launch record carries the
-    profile and A's no `-Doak.gc.*`; `/v1/gc/status` on all six (B reports the
+    profile and A's no `OAK_GC_*` and no `-Doak.gc.*`; `/v1/gc/status` on all six (B reports the
     profile, A the defaults); B owns nsB1; every A mount of B verified and
     available; B's binary delete counters as the baseline. G1: 2 control
     messages, 16 bulk messages of 180000 characters (~2.9 MB) and 4
@@ -270,7 +272,7 @@ still routes to the same shard; roles therefore use distinct first bytes.
 OAK_CONSENSUS_JAR=/abs/path/oak-segment-consensus.jar ./routing/federation-3x2-smoke.sh
 # One bounded fault on the same clusters, after the smoke
 OAK_CONSENSUS_JAR=/abs/path/oak-segment-consensus.jar ./routing/federation-3x2-failover.sh
-# GC on cluster B (launched with FED_3X2_B_GC_JAVA_OPTS=test), after the smoke
+# GC on cluster B (launched with FED_3X2_B_GC=test), after the smoke
 OAK_CONSENSUS_JAR=/abs/path/oak-segment-consensus.jar ./routing/federation-3x2-gc.sh
 
 # Single-cluster acceptance gate

@@ -8,8 +8,9 @@
 # several clusters need no per-cluster mapping. An exported OAK_VALIDATOR_AUTH_TOKEN wins: that is how validators on
 # several hosts share one token.
 #
-# The token never goes into a -D flag, a command line, the launch record or a log. Validators inherit it from the
-# environment; scripts call validators through oak_vcurl, which hands curl a 0600 config file holding the header.
+# The token never goes into a -D flag, a command line, a config file, the launch record or a log. Validators inherit it
+# from the environment (their config holds only $[env:OAK_VALIDATOR_AUTH_TOKEN]); scripts call validators through
+# oak_vcurl, which hands curl a 0600 config file holding the header.
 # Use oak_vcurl only for validator and OPS proxy URLs, never for a chain RPC or any other host.
 
 OAK_AUTH_DEFAULT_TOKEN_FILE="$HOME/.config/oak-chain/validator-auth-token"

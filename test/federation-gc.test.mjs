@@ -13,37 +13,46 @@ import { fileURLToPath } from 'node:url';
 import { readTsv, setupFederation } from '../fixtures/fake-federation.mjs';
 import { startGcFederation } from '../fixtures/fake-gc-federation.mjs';
 import {
-  GC_TEST_PROFILE, binaryIndexPath, classifyItemRead, classifyListingRead, evaluateBinaryDeletes, evaluateReader, evaluateSegmentGc,
-  gcDefaultSettingsProblems, gcOptionsFromEnv, gcOptionsIn, gcPlan, gcProfileMismatches, gcStatusProblems, gcTestSettingsProblems,
-  parseJavaOpts, recordRuns, runFederationGc, staggerOf,
+  GC_TEST_JAVA_OPTS, GC_TEST_PROFILE, binaryIndexPath, classifyItemRead, classifyListingRead, evaluateBinaryDeletes, evaluateReader, evaluateSegmentGc,
+  gcDefaultSettingsProblems, gcOptionsFromEnv, gcPlan, gcProfileMismatches, gcSettingsIn, gcStatusProblems, gcTestSettingsProblems,
+  recordRuns, runFederationGc, staggerOf,
 } from '../src/federation-gc.mjs';
 import { compactValue } from '../src/federation-session.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PROFILE_OPTS = Object.entries(GC_TEST_PROFILE).map(([key, value]) => `-D${key}=${value}`).join(' ');
+// B's launch record with the test profile, as start-cluster.sh writes it from the pack.
+const PROFILE_RECORD = { ...GC_TEST_PROFILE, EXTRA_JAVA_OPTS: Object.entries(GC_TEST_JAVA_OPTS).map(([key, value]) => `-D${key}=${value}`).join(' ') };
 
-test('the JS test profile is exactly what FED_3X2_B_GC_JAVA_OPTS=test puts into cluster B\'s EXTRA_JAVA_OPTS', async () => {
+test('the JS test profile is exactly what FED_3X2_B_GC=test puts into cluster B\'s environment (and so its launch record)', async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'oak-fed-gc-'));
   try {
-    const script = 'set -euo pipefail; set -a; source "$1/mock.env"; source "$1/$2"; set +a; printf %s "$EXTRA_JAVA_OPTS"';
-    const load = (file, extra = {}) => spawnSync('bash', ['-c', script, 'pack', path.join(repoRoot, 'modes/mock/validators/config'), file],
-      { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH, ...extra } });
-    const b = load('fed-3x2-cluster-b.env', { FED_3X2_B_GC_JAVA_OPTS: 'test' });
+    // The pack's result as the record keys start-cluster.sh writes: every OAK_GC_* variable and EXTRA_JAVA_OPTS.
+    const script = 'set -euo pipefail; set -a; source "$1/mock.env"; source "$1/$2"; set +a; '
+      + 'node -e \'const o={}; for (const [k, v] of Object.entries(process.env)) if (k.startsWith("OAK_GC_") || k === "EXTRA_JAVA_OPTS") o[k]=v; console.log(JSON.stringify(o))\'';
+    const load = (file, extra = {}) => {
+      const result = spawnSync('bash', ['-c', script, 'pack', path.join(repoRoot, 'modes/mock/validators/config'), file],
+        { encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH, ...extra } });
+      return { ...result, record: result.status === 0 ? JSON.parse(result.stdout) : null };
+    };
+    const b = load('fed-3x2-cluster-b.env', { FED_3X2_B_GC: 'test' });
     assert.equal(b.status, 0, b.stderr);
-    assert.deepEqual(gcProfileMismatches(b.stdout), []);
-    assert.ok(b.stdout.endsWith(PROFILE_OPTS), 'appended after the federation flags');
-    const a = load('fed-3x2-cluster-a.env', { FED_3X2_B_GC_JAVA_OPTS: 'test' });
-    assert.deepEqual(gcOptionsIn(a.stdout), [], 'cluster A never takes B\'s GC options');
+    assert.deepEqual(gcProfileMismatches(b.record), []);
+    assert.deepEqual(b.record, PROFILE_RECORD, 'exactly the profile: nothing more, nothing less');
+    const a = load('fed-3x2-cluster-a.env', { FED_3X2_B_GC: 'test', OAK_GC_TAIL_INTERVAL_MS: '1' });
+    assert.deepEqual(gcSettingsIn(a.record), [], 'cluster A never takes B\'s GC settings, nor the shell\'s');
     const plain = load('fed-3x2-cluster-b.env');
-    assert.deepEqual(gcOptionsIn(plain.stdout), [], 'unset: runtime defaults');
-    const explicit = load('fed-3x2-cluster-b.env', { FED_3X2_B_GC_JAVA_OPTS: '-Doak.gc.tail.interval.ms=90000' });
-    assert.deepEqual(parseJavaOpts(explicit.stdout)['oak.gc.tail.interval.ms'], '90000');
-    assert.equal(gcProfileMismatches(explicit.stdout).length, Object.keys(GC_TEST_PROFILE).length, 'every profile value missing, the tail interval differing');
-    for (const bad of ['-Dfoo.bar=1', '-Doak.gc.x=$(id)', 'test extra', '-Doak.gc.*=1']) {
-      const refused = load('fed-3x2-cluster-b.env', { FED_3X2_B_GC_JAVA_OPTS: bad });
+    assert.deepEqual(gcSettingsIn(plain.record), [], 'unset: runtime defaults');
+    const explicit = load('fed-3x2-cluster-b.env', { FED_3X2_B_GC: 'OAK_GC_TAIL_INTERVAL_MS=90000 -Doak.gc.backoff=0' });
+    assert.deepEqual(explicit.record, { EXTRA_JAVA_OPTS: '-Doak.gc.backoff=0', OAK_GC_TAIL_INTERVAL_MS: '90000' });
+    assert.equal(gcProfileMismatches(explicit.record).length, Object.keys(GC_TEST_PROFILE).length, 'every profile value missing, the tail interval differing');
+    for (const bad of ['-Dfoo.bar=1', 'OAK_GC_X=1', 'OAK_GC_ENABLED=$(id)', 'test extra', '-Doak.gc.tail.interval.ms=1', 'OAK_GC_*=1']) {
+      const refused = load('fed-3x2-cluster-b.env', { FED_3X2_B_GC: bad });
       assert.notEqual(refused.status, 0, bad);
-      assert.match(refused.stderr, /Refusing federation 3x2: GC option/);
+      assert.match(refused.stderr, /Refusing federation 3x2: GC setting/);
     }
+    const old = load('fed-3x2-cluster-b.env', { FED_3X2_B_GC_JAVA_OPTS: 'test' });
+    assert.notEqual(old.status, 0);
+    assert.match(old.stderr, /FED_3X2_B_GC_JAVA_OPTS is replaced by FED_3X2_B_GC/);
   } finally {
     await rm(home, { force: true, recursive: true });
   }
@@ -206,7 +215,7 @@ const FAST = {
 };
 
 async function setup(t, faults = {}, { profile = true } = {}) {
-  const fixture = await setupFederation(t, faults, { launchOpts: { b: profile ? PROFILE_OPTS : '' }, start: startGcFederation });
+  const fixture = await setupFederation(t, faults, { launchVars: { b: profile ? PROFILE_RECORD : {} }, start: startGcFederation });
   fixture.config.options = { ...fixture.config.options, ...FAST };
   return fixture;
 }

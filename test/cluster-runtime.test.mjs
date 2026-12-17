@@ -2,11 +2,14 @@
 // stubbed lsof/unzip/fetch. Nothing here starts a process or opens a port.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
+  configValue,
+  configuredIngressAuth,
   createRuntimeDescriber,
   jarLabel,
   javaHomeOfBinary,
@@ -18,17 +21,20 @@ import {
   trustedKeyCount,
 } from '../src/cluster-runtime.mjs';
 
-const COMMAND = '/opt/jdk-27/Contents/Home/bin/java --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED '
-  + '-Dconsensus.enabled=true -Doak.consensus.ingressAuth=ML-DSA-65 -jar /jars/oak-segment-consensus-24d4367b7b.jar --port 8090';
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('command lines give the java binary, jar and ingress flag', () => {
+const AERON_PID = 'org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig';
+const COMMAND = '/opt/jdk-27/Contents/Home/bin/java --add-opens=java.base/jdk.internal.misc=ALL-UNNAMED '
+  + '-Daeron.dir=/root/aeron -jar /jars/oak-segment-consensus-24d4367b7b.jar --port 8090 --store /root/validator-0 --config /root/validator-0/config';
+
+test('command lines give the java binary, jar and config directory', () => {
   assert.deepEqual(parseCommandLine(COMMAND), {
-    ingressAuth: 'ml-dsa-65',
+    configDir: '/root/validator-0/config',
     jar: '/jars/oak-segment-consensus-24d4367b7b.jar',
     javaBin: '/opt/jdk-27/Contents/Home/bin/java',
   });
-  assert.deepEqual(parseCommandLine('java -jar'), { ingressAuth: null, jar: null, javaBin: 'java' });
-  assert.deepEqual(parseCommandLine(null), { ingressAuth: null, jar: null, javaBin: null });
+  assert.deepEqual(parseCommandLine('java -jar'), { configDir: null, jar: null, javaBin: 'java' });
+  assert.deepEqual(parseCommandLine(null), { configDir: null, jar: null, javaBin: null });
   assert.equal(javaHomeOfBinary('/opt/jdk-27/Contents/Home/bin/java'), '/opt/jdk-27/Contents/Home');
   assert.equal(javaHomeOfBinary('java'), null, 'a bare java says nothing about its JDK');
   assert.equal(javaHomeOfBinary('/usr/bin/javac'), null);
@@ -64,6 +70,7 @@ test('the describer resolves a bare java through lsof once per pid and reads a j
     readFileImpl: async (file) => {
       if (file.endsWith('/opt/jdk-21/Contents/Home/release')) return 'JAVA_VERSION="21.0.5"\n';
       if (file.endsWith('/opt/jdk-27/Contents/Home/release')) return 'JAVA_VERSION="27.0.1.1"\n';
+      if (file === `/root/validator-0/config/${AERON_PID}.cfg.json`) return '{ "ingressAuth": "ML-DSA-65", "nodeId": 0 }\n';
       throw new Error('ENOENT');
     },
     statImpl: async () => ({ mtimeMs }),
@@ -82,6 +89,7 @@ test('the describer resolves a bare java through lsof once per pid and reads a j
 
   const pinned = await describer.describe({ command: COMMAND, pid: 42 });
   assert.equal(pinned.jdkVersion, '27.0.1.1');
+  assert.equal(pinned.ingressAuth, 'ml-dsa-65', 'the ingress mode comes from the member\'s config directory');
   assert.equal(calls.filter((call) => call === 'lsof').length, 1, 'an absolute java needs no lsof');
   assert.equal(await describer.jdkVersionOf('/opt/jdk-27/Contents/Home'), '27.0.1.1');
   assert.equal(await describer.jarLabelOf(null), null);
@@ -115,28 +123,50 @@ test('the java on PATH is asked once per PATH and JAVA_HOME, the way start-clust
   assert.equal(await missing.javaHomeOnPath({ PATH: '' }), null);
 });
 
-test('security comes from /v1/config/osgi with the token; failures are visible, not healthy', async () => {
+test('security comes from /v1/config with the token; failures are visible, not healthy', async () => {
+  // A real config.v1 body (fixtures/v1-config.json), with ingress turned on.
+  const body = JSON.parse(await readFile(path.join(repoRoot, 'fixtures/v1-config.json'), 'utf8'));
+  body.pids.find((entry) => entry.pid === AERON_PID).attributes.find((attribute) => attribute.id === 'ingressAuth').value = 'ml-dsa-65';
   const seen = [];
   const fetchImpl = async (url, init) => {
     seen.push([url, init.headers.Authorization]);
     if (url.includes(':1/')) return new Response('{}', { status: 401 });
     if (url.includes(':2/')) throw new Error('refused');
-    return new Response(JSON.stringify({ components: {
-      nodeRuntimeTuning: { ingress_auth: 'ml-dsa-65', verify_signatures_on_apply: true },
-      tlsTuning: { enabled: false },
-      tokenAuthTuning: { auth_required: true },
-    } }), { status: 200 });
+    if (url.includes(':3/')) return new Response('{"contractVersion":"config.v1","pids":[]}', { status: 200 });
+    return new Response(JSON.stringify(body), { status: 200 });
   };
   assert.deepEqual(await probeSecurity(fetchImpl, 8090, 'secret', 500), {
     authRequired: true, ingressAuth: 'ml-dsa-65', status: 200, tls: false, verifyOnApply: true,
   });
   assert.deepEqual(await probeSecurity(fetchImpl, 1, 'secret', 500), { status: 401 });
   assert.equal(await probeSecurity(fetchImpl, 2, '', 500), null);
+  assert.deepEqual(await probeSecurity(fetchImpl, 3, '', 500), {
+    authRequired: null, ingressAuth: null, status: 200, tls: null, verifyOnApply: null,
+  }, 'a body without the PIDs reports unknown, not a default');
   assert.deepEqual(seen.map(([url, auth]) => [url, auth]), [
-    ['http://127.0.0.1:8090/v1/config/osgi', 'Bearer secret'],
-    ['http://127.0.0.1:1/v1/config/osgi', 'Bearer secret'],
-    ['http://127.0.0.1:2/v1/config/osgi', undefined],
+    ['http://127.0.0.1:8090/v1/config', 'Bearer secret'],
+    ['http://127.0.0.1:1/v1/config', 'Bearer secret'],
+    ['http://127.0.0.1:2/v1/config', undefined],
+    ['http://127.0.0.1:3/v1/config', undefined],
   ]);
+  assert.equal(configValue(body, 'org.apache.jackrabbit.oak.segment.consensus.config.TokenAuthTuningConfig', 'auth.token'), null,
+    'a credential reports only whether it is configured');
+});
+
+test('the ingress mode a config directory sets: its value, off by default, null when unknown', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'oak-ingress-config-'));
+  try {
+    assert.equal(await configuredIngressAuth(null), null, 'no --config on the command line');
+    assert.equal(await configuredIngressAuth(dir), 'off', 'no Aeron file: the validator default');
+    await writeFile(path.join(dir, `${AERON_PID}.cfg.json`), '{ "nodeId": 1 }\n');
+    assert.equal(await configuredIngressAuth(dir), 'off');
+    await writeFile(path.join(dir, `${AERON_PID}.cfg.json`), '{ "ingressAuth": "ml-dsa-65" }\n');
+    assert.equal(await configuredIngressAuth(dir), 'ml-dsa-65');
+    await writeFile(path.join(dir, `${AERON_PID}.cfg.json`), '{ broken');
+    assert.equal(await configuredIngressAuth(dir), null);
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
 });
 
 test('trusted keys are counted without comments or blank lines', async () => {

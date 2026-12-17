@@ -6,10 +6,24 @@
 #
 # Format: one KEY=VALUE per line; '#' lines are comments. VALUE is everything after the first
 # '=', verbatim: no quoting, no escaping, and the file is never sourced. Both readers split on
-# the first '=' only, so values with spaces, ';', '=' and ':' (the EXTRA_JAVA_OPTS sharding
-# routes, e.g. -Doak.sharding.remote.routes=56-aa=http://127.0.0.1:8190;ab-ff=...) round-trip
+# the first '=' only, so values with spaces, ';', '=' and ':' (EXTRA_JAVA_OPTS, the sharding
+# routes, e.g. OAK_SHARDING_REMOTE_ROUTES=56-aa=http://127.0.0.1:8190;ab-ff=...) round-trip
 # unchanged. A value cannot hold a line break; the writer refuses one rather than corrupt the
 # record. (The console trims surrounding whitespace from each line; member.sh does not.)
+
+# Validator settings recorded with the launch (src/validator-config.mjs turns them into the members'
+# config files), so a member restarted on its own gets exactly its peers' sharding, federation and GC
+# configuration. Every key is written, empty when unset. OAK_FEDERATION_RPC_URL is not recorded: it may
+# carry an API key. Mirrored by RECORDED_CONFIG_KEYS in src/mock-console.mjs.
+OAK_LAUNCH_CONFIG_KEYS="OAK_SHARDING_LOCAL_PREFIXES OAK_SHARDING_REMOTE_ROUTES OAK_FEDERATION_ENTERPRISE_ID OAK_FEDERATION_MODE OAK_FEDERATION_REGISTRY OAK_FEDERATION_DIRECTORY_FILE OAK_FEDERATION_POLL_MS OAK_GC_ENABLED OAK_GC_TAIL_INTERVAL_MS OAK_GC_FULL_INTERVAL_MS OAK_GC_RETAINED_GENERATIONS OAK_GC_FORCE_TIMEOUT_SECONDS OAK_GC_ESTIMATION_SIZE_DELTA_BYTES OAK_GC_MEMORY_THRESHOLD_PERCENT OAK_GC_BINARY_ENABLED OAK_GC_BINARY_INTERVAL_MS OAK_GC_BINARY_GRACE_MS OAK_GC_BINARY_DELETE_DELAY_MS"
+
+# oak_launch_record_config_pairs: KEY=VALUE for every OAK_LAUNCH_CONFIG_KEYS variable, as exported now.
+oak_launch_record_config_pairs() {
+  local key
+  for key in $OAK_LAUNCH_CONFIG_KEYS; do
+    echo "$key=${!key:-}"
+  done
+}
 
 # oak_launch_record_write FILE KEY=VALUE... : atomically replace FILE with the given pairs.
 oak_launch_record_write() {

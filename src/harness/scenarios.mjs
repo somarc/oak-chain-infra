@@ -62,19 +62,17 @@ export async function preflight({ http, manifest, run, target }, params) {
     observed: `jar ${jar.mtime ?? '?'}; starts ${processes.map((proc) => proc.startedAt ?? '?').join(', ')}`,
     scenarioId: 'P0-01', status: jarAge === null || startTimes.includes(null) ? STATUS.UNKNOWN : pass(ranCurrentJar),
   });
-  const configNames = ['', '/sources', '/delta', '/coverage'];
+  // GET /v1/config (contract config.v1): every PID with each property's value, default and source, and the JVM settings.
   let configCaptured = 0;
   for (const node of target.nodes) {
-    for (const suffix of configNames) {
-      const response = await http.request(`${node.url}/v1/config/osgi${suffix}`);
-      if (response.status === 200) configCaptured += 1;
-      await run.writeJson(`config/node-${node.id}-osgi${suffix.replace('/', '-') || ''}.json`, response.json ?? { error: response.error, status: response.status });
-    }
+    const response = await http.request(`${node.url}/v1/config`);
+    if (response.status === 200 && response.json?.contractVersion === 'config.v1') configCaptured += 1;
+    await run.writeJson(`config/node-${node.id}.json`, response.json ?? { error: response.error, status: response.status });
   }
   run.assert({
-    assertionId: 'config.captured', evidence: 'config/', expected: `effective OSGi config, sources, delta and coverage from ${size} nodes`,
-    kind: 'diagnostic', observed: `${configCaptured}/${size * configNames.length} captured`, scenarioId: 'P0-01',
-    status: pass(configCaptured === size * configNames.length),
+    assertionId: 'config.captured', evidence: 'config/', expected: `effective validator configuration (/v1/config, config.v1) from ${size} nodes`,
+    kind: 'diagnostic', observed: `${configCaptured}/${size} captured`, scenarioId: 'P0-01',
+    status: pass(configCaptured === size),
   });
 
   // P0-02 process/topology map
