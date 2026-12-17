@@ -9,6 +9,8 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { validatorAuthToken } from '../validator-auth.mjs';
+
 export const EXPORT_FORMAT = 'oak-chain-state-export-v1';
 export const EXPORTER_SOURCE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -45,6 +47,8 @@ export function exportNode({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   source = EXPORTER_SOURCE,
   execFileImpl = execFile,
+  authToken = validatorAuthToken(),
+  env = process.env,
 } = {}) {
   const started = Date.now();
   const done = (fields) => ({
@@ -65,7 +69,9 @@ export function exportNode({
   if (skipHidden) args.push('--skip-hidden');
 
   return new Promise((resolve) => {
-    execFileImpl(java, args, { timeout: timeoutMs, maxBuffer: MAX_BUFFER, encoding: 'utf8' }, (err, stdout, stderr) => {
+    // The token travels in the child's environment, not its arguments (visible in ps).
+    const childEnv = { ...env, OAK_VALIDATOR_AUTH_TOKEN: authToken ?? '' };
+    execFileImpl(java, args, { encoding: 'utf8', env: childEnv, maxBuffer: MAX_BUFFER, timeout: timeoutMs }, (err, stdout, stderr) => {
       const exitCode = err ? (typeof err.code === 'number' ? err.code : null) : 0;
       const stderrTail = tail(stderr);
       const parsed = parseJson(stdout);

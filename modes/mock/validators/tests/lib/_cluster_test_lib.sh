@@ -341,6 +341,15 @@ resolve_wallet_for_local_shard() {
   test_wallet_for_address "$default_wallet"
 }
 
+# Every member, so a write or delete still finds the wallet registered after the leader changes.
+register_on_all_nodes() {
+  local wallet=$1 node bases=()
+  for node in $(seq 0 $((OAK_CLUSTER_SIZE - 1))); do
+    bases+=("$(node_base "$node")")
+  done
+  oak_register_wallet "$wallet" "${bases[@]}" || true
+}
+
 # Conformant write (modes/mock/TRANSACTION-CONTRACT.md) built by `oak-chain tx write`: signed by
 # the wallet's test key over exactly the message (label), ethereumTxHash = proposalId (mock
 # settlement), no paymentTier. Prints code|operationId|storagePath|body. A wallet we hold no key
@@ -359,6 +368,7 @@ submit_write() {
     printf '000|||{"error":"could not build a signed write for wallet %s"}\n' "$wallet"
     return 1
   fi
+  register_on_all_nodes "$wallet"
   local response
   response=$(oak_vcurl -s -w "\n%{http_code}" -X POST "$base/v1/propose-write" \
     ${HEADER_ARGS[@]+"${HEADER_ARGS[@]}"} \
@@ -386,6 +396,7 @@ submit_delete() {
     printf '000||{"error":"could not build a signed delete for wallet %s"}\n' "$wallet"
     return 1
   fi
+  register_on_all_nodes "$wallet"
   local response
   response=$(oak_vcurl -s -w "\n%{http_code}" -X POST "$base/v1/propose-delete" \
     ${HEADER_ARGS[@]+"${HEADER_ARGS[@]}"} \

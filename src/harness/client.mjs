@@ -81,12 +81,14 @@ async function submitSigned(http, target, run, { endpoint, form, kind, leaderUrl
 }
 
 export async function submitWrite(http, target, run, { contentType = 'page', leaderUrl, message, organization, proposalId = newProposalId(), signer }) {
+  await ensureRegistered(http, target, run, signer);
   const form = buildWrite({ contentType, key: signer.privateKey, message, organization, proposalId });
   return submitSigned(http, target, run, { endpoint: '/v1/propose-write', form, kind: 'write', leaderUrl, record: { message, organization } });
 }
 
-// Deletes sign contentPath and need a registered wallet (DeleteProposalHandler).
+// Deletes sign contentPath; like writes they need a registered wallet.
 export async function submitDelete(http, target, run, { contentPath, leaderUrl, proposalId = newProposalId(), signer }) {
+  await ensureRegistered(http, target, run, signer);
   const form = buildDelete({ contentPath, key: signer.privateKey, proposalId });
   return submitSigned(http, target, run, { endpoint: '/v1/propose-delete', form, kind: 'delete', leaderUrl, record: { storagePath: contentPath } });
 }
@@ -106,16 +108,40 @@ export async function resubmit(http, target, run, original, { leaderUrl } = {}) 
 
 // The runtime reads no signature on registration (RegistrationHandler); it maps clientId to
 // wallet and answers 409 if a clientId returns with another wallet, so the id names the wallet.
+// Every mode refuses a write or delete from an unregistered wallet, and a registration is kept only
+// by the validator that received it, so the wallet is registered on every member: a later leader
+// then already knows it. One ledger row per member; the leader's row is returned.
 export async function registerWallet(http, target, run, signer) {
+  const rows = await Promise.all(target.nodes.map((node) => registerOn(http, node.url, run, signer)));
   const leader = await findLeader(http, target);
-  const base = leader?.url ?? target.nodes[0].url;
+  return rows.find((row) => row.url === leader?.url) ?? rows[0];
+}
+
+async function registerOn(http, base, run, signer) {
   const clientId = `harness-${signer.address.slice(2, 10)}`;
   const response = await http.request(`${base}/v1/register-client`, {
-    form: { clientId, clientUrl: `http://${clientId}.local`, walletAddress: signer.address }, method: 'POST', timeout: 15_000,
+    form: { clientId, clientUrl: `http://${clientId}.local`, walletAddress: signer.address }, method: 'POST', timeout: 5_000,
   });
-  const row = { body: truncate(response.text), clientId, error: response.error, httpStatus: response.status, kind: 'register', wallet: signer.address };
+  const row = { body: truncate(response.text), clientId, error: response.error, httpStatus: response.status, kind: 'register', url: base, wallet: signer.address };
   await run.appendLedger(row);
+  if (row.httpStatus >= 200 && row.httpStatus < 300) registeredMembers(run, signer).add(base);
   return row;
+}
+
+// Members that confirmed a signer's registration in this run.
+const registrations = new WeakMap();
+function registeredMembers(run, signer) {
+  if (!registrations.has(run)) registrations.set(run, new Map());
+  const byWallet = registrations.get(run);
+  if (!byWallet.has(signer.address)) byWallet.set(signer.address, new Set());
+  return byWallet.get(signer.address);
+}
+
+// Registers the signer on every member that has not confirmed it yet in this run (a member that
+// was down is tried again on the next submission).
+async function ensureRegistered(http, target, run, signer) {
+  const done = registeredMembers(run, signer);
+  await Promise.all(target.nodes.filter((node) => !done.has(node.url)).map((node) => registerOn(http, node.url, run, signer)));
 }
 
 export async function fetchOperation(http, target, operationId) {

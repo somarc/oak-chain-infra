@@ -333,6 +333,7 @@ submit_write_request() {
   # One signed transaction (oak-chain tx), resent unchanged on 429/no_quorum retries.
   form="$(oak_tx_as "$wallet" write --message "$label" --content-type page --organization "$organization")" ||
     fail "could not build a signed write for wallet ${wallet}"
+  oak_register_wallet "$wallet" "$base_url" || true
   body_file="$(mktemp)"
   header_file="$(mktemp)"
 
@@ -379,6 +380,7 @@ submit_delete_request() {
   # One signed transaction (signature over contentPath), resent unchanged on retries.
   form="$(oak_tx_as "$wallet" delete --content-path "$content_path")" ||
     fail "could not build a signed delete for wallet ${wallet}"
+  oak_register_wallet "$wallet" "$base_url" || true
   body_file="$(mktemp)"
   header_file="$(mktemp)"
 

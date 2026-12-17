@@ -154,8 +154,23 @@ public class StateExporter {
         System.exit(exit);
     }
 
+    // The validator token comes from the environment, never the command line (visible in ps). Validators
+    // require it on segment routes since jackrabbit-oak #28; HttpPersistence sends it since c7bef8085d,
+    // looked up reflectively so an older jar still exports from a validator without a token.
+    static HttpPersistence persistence(String url, String token) throws ExportFailure {
+        if (token == null || token.isBlank()) return new HttpPersistence(url);
+        try {
+            return HttpPersistence.class.getConstructor(String.class, String.class).newInstance(url, token.trim());
+        } catch (NoSuchMethodException e) {
+            throw new ExportFailure("this jar's HttpPersistence cannot send a validator token "
+                + "(needs jackrabbit-oak c7bef8085d or later)", null, e);
+        } catch (ReflectiveOperationException e) {
+            throw new ExportFailure("cannot create HttpPersistence: " + describe(e), null, e);
+        }
+    }
+
     String run(String url, List<String> paths, File tempDir) throws ExportFailure, LimitExceeded {
-        HttpPersistence persistence = new HttpPersistence(url);
+        HttpPersistence persistence = persistence(url, System.getenv("OAK_VALIDATOR_AUTH_TOKEN"));
         String head;
         try (JournalReader reader = new JournalReader(persistence.getJournalFile())) {
             if (!reader.hasNext()) throw new ExportFailure("journal is empty", null, null);
