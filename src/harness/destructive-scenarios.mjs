@@ -907,8 +907,9 @@ export const DRAIN_GAUGES = Object.freeze([
 
 const COUNTERS = ['payloadOverloadRejectCount', 'backpressureTimeoutCount', 'backpressureReconciliationCount', 'totalFinalizedCountLifetime', 'totalRejectedCountLifetime'];
 
-export async function queueSnapshots(ctx) {
-  return Promise.all(ctx.target.nodes.map(async (node) => {
+export async function queueSnapshots(ctx, members = null) {
+  const nodes = members ? members.map((id) => ctx.target.nodes[id]) : ctx.target.nodes;
+  return Promise.all(nodes.map(async (node) => {
     const response = await ctx.http.request(`${node.url}/v1/ops/snapshots/queue`);
     return { data: response.status === 200 ? (response.json?.data ?? null) : null, id: node.id, status: response.status };
   }));

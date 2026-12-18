@@ -77,3 +77,12 @@ test('digestGate with settleMs exports again until a replaying member agrees, an
   assert.match(asserted[0].observed, /identical aa… \(export 3\)/);
   assert.equal(written['exports/after-repair-node-1.json'].canonicalSha256, 'aa');
 });
+
+test('reconcile starts from a given leader hint: a paused member is never asked', async () => {
+  const cluster = fakeCluster((id) => (id === 2 ? null : id === 1 ? 'LEADER' : 'FOLLOWER'));
+
+  const verdict = await reconcile(cluster.http, target, run, '0xabc', { ...noSleep, leaderHint: target.nodes[1] });
+
+  assert.equal(verdict.outcome, 'COMMITTED');
+  assert.deepEqual(cluster.asked, { 0: 0, 1: 3, 2: 0 });
+});

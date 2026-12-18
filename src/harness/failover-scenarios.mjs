@@ -146,7 +146,8 @@ export async function followerPause(base, params) {
       assertionId: 'majority.reachable', evidence: 'samples.ndjson', expected: `reachableCount ${majority.length} on the majority (the paused member stops answering the peer probe)`, kind: 'diagnostic',
       observed: views.map((view) => `${view.id}:${view.reachable}`).join(' '), scenarioId: sid, status: pass(views.every((view) => view.reachable === majority.length)),
     });
-    const leaderQueue = (await queueSnapshots(ctx)).find((entry) => entry.id === pre.leader.id)?.data ?? null;
+    // Only the leader: asking the paused member waits out its timeout inside the pause budget.
+    const leaderQueue = (await queueSnapshots(ctx, [pre.leader.id])).find((entry) => entry.id === pre.leader.id)?.data ?? null;
     const held = leaderQueue ? Math.max(...DRAIN_GAUGES.filter((gauge) => typeof leaderQueue[gauge] === 'number' && gauge !== 'payloadSpoolBytes').map((gauge) => leaderQueue[gauge]), 0) : null;
     ctx.run.assert({
       assertionId: 'queues.bounded', evidence: 'samples.ndjson', expected: `while paused, no leader queue gauge exceeds the ${writes} writes issued`,

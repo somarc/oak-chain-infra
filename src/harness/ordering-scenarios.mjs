@@ -157,6 +157,7 @@ async function submitOp(ctx, { client, contentPath, file = null, form, kind, lab
   const id = lower(row.operationId ?? row.proposalId ?? form?.proposalId);
   const op = {
     accepted: accepted || transport, answeredAt, appliedAt: null, client, errorCode: row.errorCode ?? null, httpStatus: row.httpStatus, id, invokedAt, kind, label,
+    leaderAtSubmit: row.leaderAtSubmit ?? null,
     outcome: accepted ? null : (transport ? OUTCOME.UNKNOWN : OUTCOME.REJECTED),
     path: kind === 'write' ? (accepted ? row.storagePath : null) : contentPath,
     returnedAt: accepted ? null : answeredAt,
@@ -170,7 +171,9 @@ async function submitOp(ctx, { client, contentPath, file = null, form, kind, lab
 
 async function settle(ctx, op) {
   if (op.outcome) return op;
-  const verdict = await reconcile(ctx.http, ctx.target, ctx.run, op.id, { deadlineMs: ctx.terminalMs, intervalMs: ctx.pollMs });
+  // The leader that accepted the write is the first one asked, so the first poll does not wait out a paused member.
+  const leaderHint = ctx.target.nodes.find((node) => node.url === op.leaderAtSubmit) ?? null;
+  const verdict = await reconcile(ctx.http, ctx.target, ctx.run, op.id, { deadlineMs: ctx.terminalMs, intervalMs: ctx.pollMs, leaderHint });
   op.returnedAt = ctx.clock();
   op.outcome = verdict.outcome;
   op.commitLeader = verdict.leader ?? null;

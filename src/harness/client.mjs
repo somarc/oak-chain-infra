@@ -236,11 +236,11 @@ export async function fetchOperation(http, target, operationId, leaderHint = nul
   return { leader: leader.url, node: leader, response };
 }
 
-export async function reconcile(http, target, run, operationId, { deadlineMs = 90_000, intervalMs = 1_000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+export async function reconcile(http, target, run, operationId, { deadlineMs = 90_000, intervalMs = 1_000, leaderHint = null, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   const started = Date.now();
   let lastState = null;
   let last = { leader: null, status: null };
-  let leaderNode = null;
+  let leaderNode = leaderHint;
   while (Date.now() - started <= deadlineMs) {
     const { leader, node, response } = await fetchOperation(http, target, operationId, leaderNode);
     leaderNode = node;
