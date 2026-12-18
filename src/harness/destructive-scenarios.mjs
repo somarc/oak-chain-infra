@@ -886,7 +886,9 @@ async function repairMember(ctx, sid, id, all) {
     observed: record.error ?? (record.settled?.settled ? `settled after ${record.settled.elapsedMs}ms` : `not settled: ${record.settled?.last}`), scenarioId: sid,
     status: pass(!record.error && record.settled?.settled),
   });
-  if (record.settled?.settled) await digestGate(ctx, sid, 'after-repair', { members: all, required: false });
+  // Settled means one agreed leader, not that the erased member has replayed the log (R6-05, 2026-12-18:
+  // exported 2.5 s after its start, mid-replay, 134 of 155 nodes).
+  if (record.settled?.settled) await digestGate(ctx, sid, 'after-repair', { members: all, required: false, settleMs: ctx.recoveryMs });
   return record;
 }
 

@@ -145,7 +145,9 @@ export async function copiesOf(ctx, row, members) {
 
 // Strict logical-state digest (charter §8) on the given members, via the HTTP segment exporter.
 // `jar` overrides the exporter classpath (default: the jar the cluster was launched with).
-export async function digestGate(ctx, scenarioId, label, { jar: exporterJar, members = ctx.target.nodes.map((node) => node.id), required = true } = {}) {
+// settleMs: export again every pollMs until the members agree or settleMs passes, for a member still
+// replaying (an erased member bootstrapping); the assertion judges the last export only.
+export async function digestGate(ctx, scenarioId, label, { jar: exporterJar, members = ctx.target.nodes.map((node) => node.id), pollMs = 2_000, required = true, settleMs = 0 } = {}) {
   let exporter;
   try {
     exporter = ctx.exporter ?? await import('./exporter.mjs');
@@ -158,16 +160,26 @@ export async function digestGate(ctx, scenarioId, label, { jar: exporterJar, mem
   }
   const scope = subset(ctx.target, members);
   const jar = exporterJar ?? launchedJarPath(ctx.target).path;
-  const results = await exporter.exportEverywhere(scope, { jar, paths: ['/'] });
+  const deadline = Date.now() + settleMs;
+  let results = await exporter.exportEverywhere(scope, { jar, paths: ['/'] });
+  let attempts = 1;
+  while (settleMs > 0 && Date.now() < deadline) {
+    const settled = exporter.compareExports(results);
+    if (settled.equal || settled.unknown.length) break;
+    await sleep(pollMs);
+    results = await exporter.exportEverywhere(scope, { jar, paths: ['/'] });
+    attempts += 1;
+  }
   for (const [index, result] of results.entries()) {
     await ctx.run.writeJson(`exports/${label}-node-${scope.nodes[index].id}.json`, result.export ?? { error: result.error, exitCode: result.exitCode, stderrTail: result.stderrTail });
   }
   const comparison = { ...exporter.compareExports(results), results };
   ctx.run.assert({
     assertionId: `digest.${label}`, evidence: `exports/${label}-node-*.json`, kind: required ? 'required' : 'diagnostic',
-    expected: `strict recursive state digest of / identical on members ${members.join(',')}`,
-    observed: comparison.unknown.length ? `export failed on ${comparison.unknown.join(',')}`
-      : (comparison.equal ? `identical ${Object.values(comparison.digests)[0]?.slice(0, 16)}…` : `differs: ${brief(comparison.firstDifference)}`),
+    expected: `strict recursive state digest of / identical on members ${members.join(',')}${settleMs > 0 ? ` within ${settleMs / 1_000}s` : ''}`,
+    observed: (comparison.unknown.length ? `export failed on ${comparison.unknown.join(',')}`
+      : (comparison.equal ? `identical ${Object.values(comparison.digests)[0]?.slice(0, 16)}…` : `differs: ${brief(comparison.firstDifference)}`))
+      + (attempts > 1 ? ` (export ${attempts})` : ''),
     scenarioId, status: comparison.unknown.length ? STATUS.UNKNOWN : pass(comparison.equal),
   });
   return comparison;

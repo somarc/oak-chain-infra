@@ -48,3 +48,32 @@ test('reconcile asks every member again once the hinted leader stops answering L
   assert.equal(verdict.leader, 'http://member-0.test');
   assert.deepEqual(cluster.polled, [1, 0, 0]);
 });
+
+test('digestGate with settleMs exports again until a replaying member agrees, and judges the last export', async () => {
+  const { digestGate } = await import('../src/harness/fault-scenarios.mjs');
+  const exporter = await import('../src/harness/exporter.mjs');
+  const asserted = [];
+  const written = {};
+  let rounds = 0;
+  const node = (id, digest) => ({ export: { canonicalSha256: digest }, id, ok: true });
+  const ctx = {
+    exporter: {
+      compareExports: exporter.compareExports,
+      exportEverywhere: async () => {
+        rounds += 1;
+        return [node(0, 'aa'), node(1, rounds < 3 ? 'bb' : 'aa')];
+      },
+    },
+    run: { assert: (row) => asserted.push(row), writeJson: async (name, value) => { written[name] = value; } },
+    target: { nodes: [{ id: 0, url: 'http://member-0.test' }, { id: 1, url: 'http://member-1.test' }], size: 2 },
+  };
+
+  const comparison = await digestGate(ctx, 'R6-05', 'after-repair', { jar: 'unused.jar', pollMs: 1, required: false, settleMs: 5_000 });
+
+  assert.equal(comparison.equal, true);
+  assert.equal(rounds, 3);
+  assert.equal(asserted.length, 1);
+  assert.equal(asserted[0].status, 'PASS');
+  assert.match(asserted[0].observed, /identical aa… \(export 3\)/);
+  assert.equal(written['exports/after-repair-node-1.json'].canonicalSha256, 'aa');
+});
