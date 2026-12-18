@@ -561,7 +561,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
       healthy_count=$((healthy_count + 1))
     fi
   done
-  ops_code="$(curl -s -o /tmp/oak-start-ops.json -w "%{http_code}" "http://127.0.0.1:$OPS_PROXY_PORT/ops/v1/overview" || echo 000)"
+  ops_code="$(oak_vcurl -s -o /tmp/oak-start-ops.json -w "%{http_code}" "http://127.0.0.1:$OPS_PROXY_PORT/ops/v1/overview" || echo 000)"
   if [ "$healthy_count" -eq "${#HTTP_PORTS[@]}" ] && [ "$ops_code" = "200" ]; then
     all_up=true
     break
@@ -579,7 +579,7 @@ else
       healthy_count=$((healthy_count + 1))
     fi
   done
-  ops_code="$(curl -s -o /tmp/oak-start-final-ops.json -w "%{http_code}" "http://127.0.0.1:$OPS_PROXY_PORT/ops/v1/overview" || echo 000)"
+  ops_code="$(oak_vcurl -s -o /tmp/oak-start-final-ops.json -w "%{http_code}" "http://127.0.0.1:$OPS_PROXY_PORT/ops/v1/overview" || echo 000)"
   if [ "$healthy_count" -eq "${#HTTP_PORTS[@]}" ] && [ "$ops_code" = "200" ]; then
     echo "✅ Cluster and OPS proxy are healthy."
   else

@@ -89,8 +89,8 @@ curl_http_code() {
     fi
 }
 
-# Leader discovery from each validator's own /health currentRole. Never use the OPS overview's
-# leader: it defaults to node 0 and is wrong whenever another node leads. Prints the leader's
+# Leader discovery from each validator's own /health currentRole, so it works with the OPS proxy
+# down (proxies before oak-chain-edge-worker#6 also reported node 0 as leader). Prints the leader's
 # base URL; returns 1 when no node reports LEADER. Geometry comes from the usual env vars.
 find_leader_url() {
     local host="${LEADER_DISCOVERY_HOST:-http://127.0.0.1}"
