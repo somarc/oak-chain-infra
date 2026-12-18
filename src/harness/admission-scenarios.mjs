@@ -21,9 +21,13 @@
 import { randomBytes } from 'node:crypto';
 
 import { buildEnvelopeDelete, buildEnvelopeWrite, buildWrite, envelopeNodeName, newProposalId } from '../tx.mjs';
-import { envelopeDomain, harnessSigner, OUTCOME, reconcile, registerWallet, submitForm } from './client.mjs';
+import {
+  envelopeDomain, harnessSigner, OUTCOME, reconcile, registerOnMember, registerWallet, signedWriteForm, submitDelete, submitForm, submitWrite,
+} from './client.mjs';
 import { STATUS } from './evidence.mjs';
-import { digestGate, gateSettled } from './fault-scenarios.mjs';
+import {
+  assertFidelity, context, copiesOf, digestGate, gateSettled, injectStop, restartMember, waitVisible,
+} from './fault-scenarios.mjs';
 import { findLeader } from './observe.mjs';
 import { compareAcrossNodes, compareExpected, waitAbsentEverywhere, waitPresentEverywhere } from './oracle.mjs';
 
@@ -249,6 +253,251 @@ export async function admissionEnvelope(base, params) {
   await digestGate(ctx, 'F1-04g', 'converged');
 }
 
+// ---------------------------------------------------------------------------------------
+// S3-04 registration after failover (class C, gate D5). A registration is kept only by the validator
+// that received it (RegistrationHandler); the harness default registers everywhere, which hides that.
+// Here a writer and an idle wallet register on the leader only; the writer commits, the leader is
+// stopped, and both try again through the new leader. Whether the writer is admitted (the new leader
+// rebuilds its registration from wallet content: ServerContext.findClientRegistrationByWallet) or
+// refused (403) is recorded, not judged: registration's fate is an open x402 design decision. Required:
+// no committed write lost or duplicated, every accepted write terminal, refusals clean.
+
+export async function registrationAfterFailover(base, params) {
+  const ctx = context(base, params);
+  const { http, run, target } = ctx;
+  const scenarioId = 'S3-04';
+  const mode = params.mode === 'kill' ? 'kill' : 'term';
+  const all = target.nodes.map((node) => node.id);
+  const pre = await gateSettled(ctx, scenarioId, 'before-fault');
+  if (!pre.settled) return;
+  const oldLeader = pre.leader;
+  const survivors = all.filter((id) => id !== oldLeader.id);
+  const writer = harnessSigner(`${ctx.seed}/D5-writer`);
+  const idle = harnessSigner(`${ctx.seed}/D5-idle`);
+  const organization = `Harness${randomBytes(3).toString('hex')}`;
+
+  for (const [who, signer] of [['writer', writer], ['idle', idle]]) {
+    const row = await registerOnMember(http, oldLeader.url, run, signer);
+    run.assert({
+      assertionId: `registration.${who}.leader-only`, evidence: 'ledger.ndjson', expected: `register-client 2xx on the leader (member ${oldLeader.id}) only`,
+      observed: `http ${row.httpStatus}`, scenarioId, status: row.httpStatus === 0 ? STATUS.UNKNOWN : pass(row.httpStatus >= 200 && row.httpStatus < 300),
+    });
+  }
+
+  const send = async (signer, leaderUrl, label) => {
+    const message = `oak harness ${scenarioId} ${label} ${run.id}`;
+    const { form } = await signedWriteForm(http, target, run, { message, organization, signer });
+    return submitForm(http, target, run, { endpoint: '/v1/propose-write', form, kind: 'write', leaderUrl, record: { case: label, message, organization } });
+  };
+  const before = [];
+  const beforeOutcomes = [];
+  for (let index = 0; index < Number(params.writesBefore ?? 2); index += 1) {
+    const row = await send(writer, oldLeader.url, `before-${index}`);
+    const verdict = isAccepted(row) ? await reconcile(http, target, run, row.operationId, { deadlineMs: ctx.terminalMs }) : null;
+    beforeOutcomes.push(verdict?.outcome ?? `http ${row.httpStatus}`);
+    if (verdict?.outcome === OUTCOME.COMMITTED) before.push(row);
+  }
+  const visibleBefore = await waitVisible(ctx, before, all);
+  run.assert({
+    assertionId: 'before-fault.committed', evidence: 'ledger.ndjson', expected: `${params.writesBefore ?? 2} writes by the leader-registered wallet COMMITTED and visible on every member`,
+    observed: `${beforeOutcomes.join(',')}; visible ${visibleBefore.filter(Boolean).length}/${before.length}`, scenarioId,
+    status: pass(before.length === Number(params.writesBefore ?? 2) && visibleBefore.every(Boolean)),
+  });
+  if (!before.length) return;
+
+  if (!(await injectStop(ctx, scenarioId, oldLeader.id, mode))) return;
+  const election = await gateSettled(ctx, scenarioId, 'new-leader', { deadlineMs: Number(params.electionSeconds ?? 90) * 1_000, members: survivors });
+  if (!election.settled) {
+    await restartMember(ctx, scenarioId, oldLeader.id);
+    return;
+  }
+  const newLeader = election.leader;
+
+  // The writer through the new leader: recovered from its content, or refused.
+  const after = await send(writer, newLeader.url, 'writer-after-failover');
+  run.assert({
+    assertionId: 'registration.writer.after-failover', evidence: 'ledger.ndjson', kind: 'diagnostic',
+    expected: 'recorded: accepted (registration rebuilt from the wallet\'s content on the new leader) or 403 (registration lost with the old leader)',
+    note: 'registration\'s fate is a pending x402 design decision (gate A9); not judged', observed: answer(after), scenarioId,
+    status: isAccepted(after) ? STATUS.PASS : STATUS.FAIL,
+  });
+  const idleRow = await send(idle, newLeader.url, 'idle-after-failover');
+  run.assert({
+    assertionId: 'registration.idle.after-failover', evidence: 'ledger.ndjson', kind: 'diagnostic',
+    expected: '403: a wallet registered only on the old leader that never wrote has nothing to rebuild a registration from',
+    observed: answer(idleRow), scenarioId, status: pass(idleRow.httpStatus === 403),
+  });
+
+  // Every accepted write terminal; every refusal clean (4xx) and never committed.
+  const attempts = [{ label: 'writer', row: after, signer: writer }, { label: 'idle', row: idleRow, signer: idle }];
+  const committedAfter = [];
+  for (const attempt of attempts) {
+    const { row } = attempt;
+    if (isAccepted(row)) {
+      const verdict = await reconcile(http, target, run, row.operationId, { deadlineMs: ctx.terminalMs });
+      run.assert({
+        assertionId: `${attempt.label}.after-failover.terminal`, evidence: 'timeline.ndjson', expected: 'an accepted write reaches COMMITTED',
+        observed: `${verdict.outcome}${verdict.reason ? ` (${verdict.reason})` : ''}`, scenarioId,
+        status: verdict.outcome === OUTCOME.UNKNOWN ? STATUS.UNKNOWN : pass(verdict.outcome === OUTCOME.COMMITTED),
+      });
+      if (verdict.outcome === OUTCOME.COMMITTED) committedAfter.push(attempt);
+    } else {
+      const ops = await http.request(`${newLeader.url}/v1/ops/operations/${encodeURIComponent(row.proposalId)}`);
+      run.assert({
+        assertionId: `${attempt.label}.after-failover.refusal-clean`, evidence: 'ledger.ndjson',
+        expected: 'a refused write is refused with a 4xx and leaves no operation (ops 404)',
+        observed: `${answer(row)}; ops http ${ops.status}${ops.json?.state ? ` state ${ops.json.state}` : ''}`, scenarioId,
+        status: row.httpStatus === 0 || ops.status === 0 ? STATUS.UNKNOWN : pass(row.httpStatus >= 400 && row.httpStatus < 500 && ops.status === 404),
+      });
+    }
+  }
+
+  await restartMember(ctx, scenarioId, oldLeader.id);
+  const post = await gateSettled(ctx, scenarioId, 'after-recovery', { deadlineMs: ctx.recoveryMs });
+  if (!post.settled) return;
+  const writerRows = [...before, ...committedAfter.filter((attempt) => attempt.label === 'writer').map((attempt) => attempt.row)];
+  await waitVisible(ctx, writerRows, all);
+  await assertFidelity(ctx, { label: 'writer-after-recovery', members: all, rows: writerRows, scenarioId, signer: writer });
+  const idleRows = committedAfter.filter((attempt) => attempt.label === 'idle').map((attempt) => attempt.row);
+  if (idleRows.length) {
+    await waitVisible(ctx, idleRows, all);
+    await assertFidelity(ctx, { label: 'idle-after-recovery', members: all, rows: idleRows, scenarioId, signer: idle });
+  }
+  const committed = [...writerRows, ...idleRows];
+  const copies = await Promise.all(committed.map((row) => copiesOf(ctx, row, all)));
+  run.assert({
+    assertionId: 'no-duplicates', evidence: 'ledger.ndjson', expected: 'exactly one node per committed proposal on every member',
+    observed: copies.map((counts) => counts.map((count) => count ?? '?').join('/')).join(' '), scenarioId,
+    status: copies.some((counts) => counts.includes(null)) ? STATUS.UNKNOWN : pass(copies.every((counts) => counts.every((count) => count === 1))),
+  });
+  await digestGate(ctx, scenarioId, 'after-recovery');
+}
+
+// ---------------------------------------------------------------------------------------
+// Settlement label (gate D6): in mock every surface says `settlement: simulated`, on every member and,
+// with leaderChange, after a leader TERM (answers from replicated state). /v1/settlement/proposals/{id}
+// proofs live in the verifying leader's memory: each 200 must say simulated, the accepting leader
+// must answer 200, and the 404s of the other members are recorded.
+
+const SIMULATED = 'simulated';
+
+function parseBody(row) {
+  try {
+    return JSON.parse(row.body ?? '');
+  } catch (_error) {
+    return null;
+  }
+}
+
+async function settlementSurfaces(ctx, { expectProofFrom = null, label, members, operationId }) {
+  const nodes = members.map((id) => ctx.target.nodes[id]);
+  const id = encodeURIComponent(operationId);
+  const answers = await Promise.all(nodes.map(async (node) => {
+    const [ops, status, settlement] = await Promise.all([
+      ctx.http.request(`${node.url}/v1/ops/operations/${id}`),
+      ctx.http.request(`${node.url}/v1/proposals/${id}/status`),
+      ctx.http.request(`${node.url}/v1/settlement/proposals/${id}`),
+    ]);
+    const view = (response) => ({ answeredFrom: response.json?.answeredFrom ?? null, settlement: response.json?.settlement ?? null, status: response.status });
+    return { id: node.id, ops: view(ops), settlement: view(settlement), status: view(status) };
+  }));
+  await ctx.run.writeJson(`surfaces/${label}.json`, answers);
+  const show = (key) => answers.map((answer) => `${answer.id}:${answer[key].status}/${answer[key].settlement ?? '-'}`).join(' ');
+  const unknown = (key) => answers.some((answer) => answer[key].status === 0);
+  for (const [key, route] of [['ops', '/v1/ops/operations/{id}'], ['status', '/v1/proposals/{id}/status']]) {
+    ctx.run.assert({
+      assertionId: `${label}.${key}`, evidence: `surfaces/${label}.json`, expected: `GET ${route} answers 200 with settlement ${SIMULATED} on members ${members.join(',')}`,
+      observed: show(key), scenarioId: 'SETTLE', status: unknown(key) ? STATUS.UNKNOWN : pass(answers.every((answer) => answer[key].status === 200 && answer[key].settlement === SIMULATED)),
+    });
+  }
+  const proofs = answers.filter((answer) => answer.settlement.status === 200);
+  const proofFromLeader = expectProofFrom === null || proofs.some((answer) => answer.id === expectProofFrom);
+  ctx.run.assert({
+    assertionId: `${label}.settlement`, evidence: `surfaces/${label}.json`,
+    expected: `every 200 from GET /v1/settlement/proposals/{id} says settlement ${SIMULATED}${expectProofFrom === null ? '' : `, and the verifying leader (member ${expectProofFrom}) answers 200`}`,
+    observed: show('settlement'), scenarioId: 'SETTLE',
+    status: unknown('settlement') ? STATUS.UNKNOWN : pass(proofFromLeader && proofs.every((answer) => answer.settlement.settlement === SIMULATED)),
+  });
+  ctx.run.assert({
+    assertionId: `${label}.settlement-everywhere`, evidence: `surfaces/${label}.json`, kind: 'diagnostic',
+    expected: 'every member can answer the settlement lookup (mock proofs live only in the verifying leader\'s memory)',
+    observed: `${proofs.length}/${answers.length} answer 200`, scenarioId: 'SETTLE', status: pass(proofs.length === answers.length),
+  });
+  ctx.run.assert({
+    assertionId: `${label}.answered-from`, evidence: `surfaces/${label}.json`, kind: 'diagnostic', expected: 'recorded: queue or replicated-state per member',
+    observed: answers.map((answer) => `${answer.id}:${answer.ops.answeredFrom ?? 'queue'}`).join(' '), scenarioId: 'SETTLE', status: STATUS.PASS,
+  });
+}
+
+function assertAccepted(ctx, row, label) {
+  const body = parseBody(row);
+  ctx.run.assert({
+    assertionId: `${label}.202`, evidence: 'ledger.ndjson', expected: `HTTP 202 whose body says settlement ${SIMULATED}`,
+    observed: `${answer(row)} settlement ${body?.settlement ?? '-'}`, scenarioId: 'SETTLE',
+    status: row.httpStatus === 0 ? STATUS.UNKNOWN : pass(isAccepted(row) && body?.settlement === SIMULATED),
+  });
+  return isAccepted(row);
+}
+
+export async function settlementLabel(base, params) {
+  const leaderChange = params.leaderChange === true;
+  const ctx = leaderChange ? context(base, params)
+    : { ...base, convergenceMs: Number(params.convergenceSeconds ?? 60) * 1_000, terminalMs: Number(params.terminalSeconds ?? 90) * 1_000 };
+  const { http, run, target } = ctx;
+  const all = target.nodes.map((node) => node.id);
+  const pre = await gateSettled(ctx, 'SETTLE', 'before');
+  if (!pre.settled) return;
+
+  const configs = await Promise.all(target.nodes.map(async (node) => ({ id: node.id, response: await http.request(`${node.url}/v1/blockchain/config`) })));
+  await run.writeJson('surfaces/blockchain-config.json', configs.map(({ id, response }) => ({ id, json: response.json, status: response.status })));
+  run.assert({
+    assertionId: 'config.settlement', evidence: 'surfaces/blockchain-config.json', expected: `GET /v1/blockchain/config says mode mock and settlement ${SIMULATED} on every member`,
+    observed: configs.map(({ id, response }) => `${id}:${response.status}/${response.json?.mode ?? '-'}/${response.json?.settlement ?? '-'}`).join(' '), scenarioId: 'SETTLE',
+    status: configs.some(({ response }) => response.status === 0) ? STATUS.UNKNOWN
+      : pass(configs.every(({ response }) => response.status === 200 && response.json?.mode === 'mock' && response.json?.settlement === SIMULATED)),
+  });
+
+  const signer = harnessSigner(`${ctx.seed}/D6`);
+  const organization = `Harness${randomBytes(3).toString('hex')}`;
+  const commit = async (row, label) => {
+    if (!assertAccepted(ctx, row, label)) return null;
+    const verdict = await reconcile(http, target, run, row.operationId, { deadlineMs: ctx.terminalMs });
+    run.assert({
+      assertionId: `${label}.terminal`, evidence: 'timeline.ndjson', expected: 'COMMITTED', observed: verdict.outcome, scenarioId: 'SETTLE',
+      status: verdict.outcome === OUTCOME.UNKNOWN ? STATUS.UNKNOWN : pass(verdict.outcome === OUTCOME.COMMITTED),
+    });
+    return verdict.outcome === OUTCOME.COMMITTED ? row : null;
+  };
+
+  const write = await commit(await submitWrite(http, target, run, { message: `oak harness SETTLE write ${run.id}`, organization, signer }), 'write');
+  if (!write) return;
+  await waitVisible(ctx, [write], all);
+  await settlementSurfaces(ctx, { expectProofFrom: pre.leader.id, label: 'write', members: all, operationId: write.operationId });
+  const extra = await commit(await submitWrite(http, target, run, { message: `oak harness SETTLE write-2 ${run.id}`, organization, signer }), 'write-2');
+  if (extra) await waitVisible(ctx, [extra], all);
+  const del = extra ? await commit(await submitDelete(http, target, run, { contentPath: extra.storagePath, signer }), 'delete') : null;
+  if (del) await settlementSurfaces(ctx, { expectProofFrom: pre.leader.id, label: 'delete', members: all, operationId: del.operationId });
+  if (!leaderChange) return;
+
+  // Leader TERM: every survivor answers from replicated state with the same label.
+  const oldLeader = pre.leader.id;
+  const survivors = all.filter((id) => id !== oldLeader);
+  if (!(await injectStop(ctx, 'S3-04', oldLeader, 'term'))) return;
+  const election = await gateSettled(ctx, 'S3-04', 'new-leader', { deadlineMs: Number(params.electionSeconds ?? 90) * 1_000, members: survivors });
+  if (election.settled) {
+    await settlementSurfaces(ctx, { label: 'write-after-failover', members: survivors, operationId: write.operationId });
+    const fresh = await commit(await submitWrite(http, target, run, { message: `oak harness SETTLE new-leader ${run.id}`, organization, signer }), 'new-leader-write');
+    if (fresh) await settlementSurfaces(ctx, { expectProofFrom: election.leader.id, label: 'new-leader-write', members: survivors, operationId: fresh.operationId });
+  }
+  await restartMember(ctx, 'S3-04', oldLeader);
+  const post = await gateSettled(ctx, 'S3-04', 'after-recovery', { deadlineMs: ctx.recoveryMs });
+  if (!post.settled) return;
+  await settlementSurfaces(ctx, { label: 'write-after-recovery', members: all, operationId: write.operationId });
+  await digestGate(ctx, 'S3-04', 'after-recovery');
+}
+
 export const SCENARIOS = Object.freeze({
   'admission-envelope': admissionEnvelope,
+  'registration-after-failover': registrationAfterFailover,
+  'settlement-label': settlementLabel,
 });

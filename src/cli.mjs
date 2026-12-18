@@ -5,6 +5,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
+import { startHardhatChain } from './harness/hardhat-chain.mjs';
 import { formatSummary, listCampaigns, listSuites, runCampaign, runSuite } from './harness/index.mjs';
 import { runMockConsole } from './mock-console.mjs';
 import { runTx } from './tx-cli.mjs';
@@ -853,7 +854,7 @@ async function runCampaignCommand(verb, name, options) {
     return;
   }
   if (verb !== 'run' || !name) {
-    throw new Error('Usage: oak-chain mock campaign list | suites | run <name> | suite <name> [--allow-class B,C] [--allow-live-root] [--runtime-root PATH] [--runs-dir PATH] [--accepted DIR] [--rounds N] [--terminal-seconds N] [--convergence-seconds N] [--recovery-seconds N] [--envelope]');
+    throw new Error('Usage: oak-chain mock campaign list | suites | run <name> | suite <name> [--allow-class B,C] [--allow-live-root] [--runtime-root PATH] [--runs-dir PATH] [--accepted DIR] [--rounds N] [--terminal-seconds N] [--convergence-seconds N] [--recovery-seconds N] [--envelope] [--older-jar PATH] [--current-jar PATH]');
   }
   const result = await runCampaign(name, options, {
     log: (line) => process.stderr.write(`${line}\n`),
@@ -862,6 +863,29 @@ async function runCampaignCommand(verb, name, options) {
   const tsv = await readFile(path.join(result.dir, 'assertions.tsv'), 'utf8');
   process.stdout.write(formatSummary(result, tsv));
   if (result.summary.status !== 'PASS') process.exitCode = 2;
+}
+
+// A local Hardhat chain with ValidatorPaymentV5 for one `local`-mode member (campaign q4-mixed-payment-mode).
+// Runs in the foreground until interrupted; prints the OAK_MIXED_MEMBER_* values for start-cluster.sh.
+async function runChainCommand(verb, options) {
+  if (verb !== 'up') throw new Error('Usage: oak-chain mock chain up [--contracts-dir DIR] [--port 8545] [--out FILE]');
+  const oakRoot = process.env.OAK_ROOT || path.resolve(REPO_ROOT, '..');
+  const contractsDir = path.resolve(String(optionValue(options, 'contracts-dir', process.env.OAK_CONTRACTS_DIR || path.join(oakRoot, 'oak-chain-smart-contracts'))));
+  const port = Number(optionValue(options, 'port', 8545));
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error(`--port must be a port number: ${options.port}`);
+  const chain = await startHardhatChain({ contractsDir, log: (line) => process.stderr.write(`${line}\n`), port });
+  const record = { chainId: chain.chainId, contractAddress: chain.contractAddress, deployer: chain.deployer, pid: chain.pid, rpcUrl: chain.rpcUrl, startedAt: new Date().toISOString() };
+  if (options.out && options.out !== true) {
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(String(options.out), `${JSON.stringify(record, null, 2)}\n`);
+  }
+  for (const [key, value] of Object.entries(chain.env)) println(`${key}=${value}`);
+  println(`# hardhat node pid ${chain.pid}; stop with Ctrl-C (or SIGTERM to this process)`);
+  await new Promise((resolve) => {
+    process.once('SIGINT', resolve);
+    process.once('SIGTERM', resolve);
+  });
+  await chain.stop();
 }
 
 function printHelp() {
@@ -885,8 +909,9 @@ function printHelp() {
   println('  oak-chain mock up|down|status [--dry-run] [-- <script args...>]');
   println('  oak-chain mock console [--runtime-root PATH] [--cluster-size 3|5] [--lifecycle-dir PATH] [--once]');
   println('  oak-chain mock campaign list');
-  println('  oak-chain mock campaign run <name> [--allow-class B] [--allow-live-root] [--runtime-root PATH] [--runs-dir PATH] [--accepted DIR] [--rounds N] [--terminal-seconds N] [--convergence-seconds N] [--envelope]');
+  println('  oak-chain mock campaign run <name> [--allow-class B] [--allow-live-root] [--runtime-root PATH] [--runs-dir PATH] [--accepted DIR] [--rounds N] [--terminal-seconds N] [--convergence-seconds N] [--envelope] [--older-jar PATH] [--current-jar PATH]');
   println('  oak-chain mock campaign suites');
+  println('  oak-chain mock chain up [--contracts-dir DIR] [--port 8545] [--out FILE]   Hardhat node + ValidatorPaymentV5 for a local-mode member');
   println('  oak-chain mock campaign suite <name> --runtime-root PATH --allow-class B,C [--runs-dir PATH] [--recovery-seconds N]');
   println('  oak-chain tx key|write|delete|verify ...   Conformant signed transactions (modes/mock/TRANSACTION-CONTRACT.md)');
   println('  oak-chain mock verify smoke|binary|surfaces-single [--dry-run] [-- <script args...>]');
@@ -1020,6 +1045,11 @@ export async function main(argv = process.argv.slice(2)) {
 
   if (group === 'mock' && action === 'campaign') {
     await runCampaignCommand(third, parsed.positionals[3], parsed.options);
+    return;
+  }
+
+  if (group === 'mock' && action === 'chain') {
+    await runChainCommand(third, parsed.options);
     return;
   }
 

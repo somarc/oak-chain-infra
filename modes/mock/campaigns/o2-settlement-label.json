@@ -1,0 +1,9 @@
+{
+  "id": "o2-settlement-label",
+  "title": "Settlement label (D6): settlement is simulated on /v1/blockchain/config, the 202, ops, proposal status and settlement lookups of a write and a delete, on every member",
+  "riskClass": "B",
+  "charter": ["P0-04"],
+  "gate": "D6",
+  "scenario": "settlement-label",
+  "params": { "leaderChange": false, "terminalSeconds": 90, "convergenceSeconds": 60 }
+}

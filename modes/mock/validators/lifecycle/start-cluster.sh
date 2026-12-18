@@ -122,6 +122,9 @@ Environment:
   OAK_CONSENSUS_JAR                     Absolute path of the consensus jar every member runs (default: the workspace jar,
                                         copied read-only to <root>/jars and pinned).
   OAK_JAVA_HOME                         JDK every member runs (default: the java on PATH); recorded, so member restarts reuse it.
+  OAK_MIXED_MEMBER, OAK_MIXED_MEMBER_MODE, OAK_MIXED_MEMBER_RPC_URL, OAK_MIXED_MEMBER_CONTRACT_ADDRESS
+                                        One member in another payment mode (with --fresh, loopback RPC only;
+                                        campaign q4-mixed-payment-mode). Recorded for member restarts.
   OAK_CONSENSUS_INGRESS_AUTH            off (default) or ml-dsa-65: Aeron ingress admits only members proving their ML-DSA-65
                                         identity; missing identities and the trusted keys file are created from the jar.
   OAK_SHARDING_LOCAL_PREFIXES / OAK_SHARDING_REMOTE_ROUTES   Wallet prefixes this cluster owns (turns sharding on) and
@@ -286,6 +289,31 @@ fi
 for node in "${NODES[@]}"; do
   HTTP_PORTS+=($((VALIDATOR_HTTP_BASE_PORT + (node * VALIDATOR_HTTP_PORT_STEP))))
 done
+
+# One member in another payment mode (campaign q4-mixed-payment-mode): OAK_MIXED_MEMBER=<id>,
+# OAK_MIXED_MEMBER_MODE (not the cluster's mode), OAK_MIXED_MEMBER_RPC_URL and _CONTRACT_ADDRESS. A store keeps
+# the mode it was created in, so only a --fresh launch can give that member an unbound store. The RPC URL must
+# be a loopback URL (a local Hardhat node), so it holds no key and can be recorded for member restarts.
+if [ -n "${OAK_MIXED_MEMBER:-}" ]; then
+  mixed_ok=true
+  case " ${NODES[*]} " in *" $OAK_MIXED_MEMBER "*) ;; *) echo "❌ OAK_MIXED_MEMBER=$OAK_MIXED_MEMBER is not a member of this ${CLUSTER_SIZE}-member cluster"; mixed_ok=false ;; esac
+  if [ -z "${OAK_MIXED_MEMBER_MODE:-}" ] || [ "${OAK_MIXED_MEMBER_MODE:-}" = "$OAK_BLOCKCHAIN_MODE" ]; then
+    echo "❌ OAK_MIXED_MEMBER_MODE must name another payment mode than the cluster's ($OAK_BLOCKCHAIN_MODE)"; mixed_ok=false
+  fi
+  if [ "$FRESH" != "true" ]; then
+    echo "❌ A mixed-mode launch needs --fresh: an existing store stays bound to the mode it was created in"; mixed_ok=false
+  fi
+  case "${OAK_MIXED_MEMBER_RPC_URL:-}" in
+    http://127.0.0.1:[0-9]*|http://localhost:[0-9]*) ;;
+    *) echo "❌ OAK_MIXED_MEMBER_RPC_URL must be a loopback http://127.0.0.1:<port> URL (a local Hardhat node)"; mixed_ok=false ;;
+  esac
+  if ! [[ "${OAK_MIXED_MEMBER_CONTRACT_ADDRESS:-}" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
+    echo "❌ OAK_MIXED_MEMBER_CONTRACT_ADDRESS must be the deployed payment contract (0x + 40 hex)"; mixed_ok=false
+  fi
+  [ "$mixed_ok" = "true" ] || exit 1
+  export OAK_MIXED_MEMBER OAK_MIXED_MEMBER_MODE OAK_MIXED_MEMBER_RPC_URL OAK_MIXED_MEMBER_CONTRACT_ADDRESS
+  echo "⚠️  Mixed payment mode: validator-$OAK_MIXED_MEMBER runs in mode $OAK_MIXED_MEMBER_MODE, the others in $OAK_BLOCKCHAIN_MODE"
+fi
 
 # --fresh is risk class D: it signals, wipes and sweeps ports. Refuse it on the protected live
 # root (unless OAK_ALLOW_LIVE_ROOT=1) and whenever a cluster port belongs to another root.
@@ -821,6 +849,10 @@ EOF
     "AERON_DIR_BASE=${AERON_DIR_BASE:-}" \
     "AERON_RAMDISK_ROOT=${AERON_RAMDISK_ROOT:-}" \
     "OAK_BLOCKCHAIN_MODE=$OAK_BLOCKCHAIN_MODE" \
+    "OAK_MIXED_MEMBER=${OAK_MIXED_MEMBER:-}" \
+    "OAK_MIXED_MEMBER_MODE=${OAK_MIXED_MEMBER_MODE:-}" \
+    "OAK_MIXED_MEMBER_RPC_URL=${OAK_MIXED_MEMBER_RPC_URL:-}" \
+    "OAK_MIXED_MEMBER_CONTRACT_ADDRESS=${OAK_MIXED_MEMBER_CONTRACT_ADDRESS:-}" \
     "OPS_PROXY_PORT=$OPS_PROXY_PORT" \
     "${blob_pairs[@]}" \
     "EXTRA_JAVA_OPTS=${EXTRA_JAVA_OPTS:-}" \

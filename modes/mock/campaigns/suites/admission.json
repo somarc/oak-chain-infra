@@ -1,0 +1,15 @@
+{
+  "id": "admission",
+  "title": "Payment and admission (gate D1-D7): signed admission, binary bytes, settlement label, registration after failover, redirect and deletes under a fault",
+  "description": "Runs on one disposable cluster launched with OAK_ADMISSION_ENVELOPE=required; pass --envelope so harness writes are envelopes. Needs --allow-class B,C. r6-upgrade-existing-store (an older-jar launch) and q4-mixed-payment-mode (a mixed-mode --fresh launch that leaves a member stopped) need their own launches and are not in this suite.",
+  "campaigns": [
+    "p0-preflight",
+    "d1-admission-envelope",
+    "f1-binary-convergence",
+    "o2-settlement-label",
+    "o2-settlement-label-failover",
+    "s3-registration-after-failover",
+    "f1-redirect-and-deletes-under-fault",
+    "o2-convergence"
+  ]
+}

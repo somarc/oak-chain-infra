@@ -36,10 +36,12 @@ function parseJson(text) {
 /**
  * Export one validator. Never throws; failures come back as { ok: false, error }.
  * `execFileImpl(file, args, options, callback)` defaults to node:child_process execFile.
+ * `store` (a member's store directory) instead of `url` reads a stopped member's TAR files from disk.
  */
 export function exportNode({
   jar,
   url,
+  store,
   paths = ['/'],
   maxNodes,
   skipHidden = false,
@@ -61,9 +63,9 @@ export function exportNode({
     elapsedMs: Date.now() - started,
   });
   if (!jar) return Promise.resolve(done({ error: 'exportNode: jar is required' }));
-  if (!url) return Promise.resolve(done({ error: 'exportNode: url is required' }));
+  if (!url && !store) return Promise.resolve(done({ error: 'exportNode: url or store is required' }));
 
-  const args = ['-cp', jar, source, '--url', url];
+  const args = ['-cp', jar, source, ...(store ? ['--store', store] : ['--url', url])];
   for (const p of paths) args.push('--path', p);
   if (maxNodes != null) args.push('--max-nodes', String(maxNodes));
   if (skipHidden) args.push('--skip-hidden');

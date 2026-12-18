@@ -1,0 +1,9 @@
+{
+  "id": "f1-binary-convergence",
+  "title": "F1-06 binary content convergence (D2): small and >4 KiB binaries, legacy and envelope, byte-identical on every member; every store binary readable everywhere",
+  "riskClass": "B",
+  "charter": ["F1-06"],
+  "gate": "D2",
+  "scenario": "binary-convergence",
+  "params": { "smallBytes": 64, "largeBytes": 6144, "maxStoreBinaries": 100, "terminalSeconds": 90, "convergenceSeconds": 60 }
+}
