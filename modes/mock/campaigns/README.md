@@ -176,6 +176,8 @@ oak-chain mock campaign suite destructive --runtime-root $R --allow-class D
 | `OAK_PROPOSAL_PAYLOAD_SPILL_MAX_BYTES` | queue `payload.spill.max.bytes` | `67108864` (64 MiB) | B7 |
 | `EXTRA_JAVA_OPTS` | JVM | `-Xms256m -Xmx768m` | charter §4.1 heap caps |
 
+**B7 needs its own, smaller limits.** With 32/128 and 16 writes in flight, commits drain faster than the writes arrive and nothing is ever rejected (`overload.reached` UNKNOWN on a real run, 2026-12-18). Run `b7-backpressure` on its own fresh launch with `OAK_CONSENSUS_MAX_PENDING_MESSAGES=4 OAK_PROPOSAL_HARD_MAX_PENDING=8` (the rest as above): 2 clients × 8 in flight then exceed the hard limit and must get `503 queue_overloaded`.
+
 All of these are recorded in the launch record (`OAK_LAUNCH_CONFIG_KEYS`), so a member that `member.sh` restarts during a campaign comes back with its peers' settings; run the campaigns from a shell that does not export different values (member.sh refuses a restart whose environment disagrees with the record). Any one campaign can also run alone on such a cluster (`oak-chain mock campaign run <id> --allow-class D --runtime-root $R`); `b7-backpressure` refuses to send traffic to a cluster without the small limits, and `r6-snapshot-validation` reports UNKNOWN without a snapshot. A root outside `~/oak-chain-charter/` must carry `.oak-chain-disposable`.
 
 **Per campaign:**

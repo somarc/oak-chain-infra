@@ -5,7 +5,7 @@
   "charter": ["B7-01", "B7-02", "B7-03"],
   "scenario": "backpressure",
   "params": {
-    "attempts": 200, "clients": 2, "concurrencyPerClient": 4, "trafficSeconds": 120, "drainSeconds": 300,
+    "attempts": 200, "clients": 2, "concurrencyPerClient": 8, "trafficSeconds": 120, "drainSeconds": 300,
     "maxPendingMessages": 64, "maxBackpressureTimeoutMs": 2000, "maxHardPending": 256, "maxSpillBytes": 67108864,
     "terminalSeconds": 90, "convergenceSeconds": 120, "recoverySeconds": 180, "pollMs": 250, "guard": { "processDeath": true }
   }

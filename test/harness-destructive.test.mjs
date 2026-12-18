@@ -293,8 +293,9 @@ test('store ops: the latest service snapshot\'s first segment is truncated; the 
   assert.equal((await stat(path.join(root, 'validator-2', 'aeron-cluster-node-2', 'archive', '3-65536.rec'))).size, 8_192);
   assert.equal((await stat(path.join(root, 'validator-2', 'aeron-cluster-node-2', 'archive', '0-0.rec'))).size, 8_192);
   assert.notEqual(result.corrupted.before.sha256, result.corrupted.after.sha256);
-  assert.deepEqual(seen[0].slice(1, 3), ['-cp', path.join(root, 'jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar')]);
-  assert.deepEqual(seen[0].slice(3), ['io.aeron.cluster.ClusterTool', path.join(await import('node:fs/promises').then((fs) => fs.realpath(root)), 'validator-2', 'aeron-cluster-node-2', 'cluster'), 'recording-log']);
+  assert.equal(seen[0][1], '--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED', 'ClusterTool runs with the JVM flag the validators use');
+  assert.deepEqual(seen[0].slice(2, 4), ['-cp', path.join(root, 'jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar')]);
+  assert.deepEqual(seen[0].slice(4), ['io.aeron.cluster.ClusterTool', path.join(await import('node:fs/promises').then((fs) => fs.realpath(root)), 'validator-2', 'aeron-cluster-node-2', 'cluster'), 'recording-log']);
 }));
 
 test('log readers: bootstrap path and refusal line', () => {
@@ -340,7 +341,7 @@ test('d5-crash-windows fails when a write commits without a quorum, and when a c
     const { result, rows } = await run(root, destructiveCluster(root, { commitWithoutQuorum: true, voteDelayMs: 400 }), 'd5-crash-windows', { windows: 'processing' });
     assert.equal(result.summary.status, STATUS.FAIL);
     assert.equal(rows['D5-02 processing.window-reached'], 'FAIL', 'the leader applied with both followers paused');
-    assert.equal(rows['D5-02 processing.resolved'], 'FAIL');
+    assert.equal(rows['D5-02 processing.resolved'], 'PASS', 'either outcome is legal once the followers resume; the commit without quorum is caught by window-reached');
   });
   await withRoot(async (root) => {
     const { result, rows } = await run(root, destructiveCluster(root, { loseCommittedOnCrash: true }), 'd5-crash-windows', { windows: 'post-commit' });

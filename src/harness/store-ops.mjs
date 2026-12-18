@@ -153,7 +153,8 @@ export function createStoreOps(target, { env = process.env, execFileImpl = execF
   function clusterTool(clusterDir) {
     const java = target.launch?.OAK_JAVA_HOME ? path.join(target.launch.OAK_JAVA_HOME, 'bin', 'java') : 'java';
     const jar = launchedJarPath(target).path;
-    const args = ['-cp', jar, 'io.aeron.cluster.ClusterTool', clusterDir, 'recording-log'];
+    // Agrona needs jdk.internal.misc on JDK 17+, as the validators get it; without it ClusterTool exits 1.
+    const args = ['--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED', '-cp', jar, 'io.aeron.cluster.ClusterTool', clusterDir, 'recording-log'];
     return new Promise((resolve) => {
       execFileImpl(java, args, { timeout: 60_000 }, (error, stdout, stderr) => {
         resolve({ args, exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0, java, stderr: String(stderr ?? '').slice(-2_000), stdout: String(stdout ?? '') });

@@ -245,8 +245,12 @@ async function finalizeOp(ctx, op, { row, retry, retryVerdict }) {
 // the operation's status and drives the commit); the window is held by pausing followers:
 //   post-202            D5-01  no pause; SIGKILL the moment the 202 is observed. Either outcome is legal.
 //   processing          D5-02  both followers paused BEFORE the submit: the command can reach the
-//                              leader's log but cannot commit. Held while the leader reports PROCESSING
-//                              and its head lacks the node; then SIGKILL. It must leave no effect.
+//                              leader's log but cannot commit while they are paused. Held while the leader
+//                              reports PROCESSING and its head lacks the node; then SIGKILL. A paused
+//                              follower's kernel still queues the leader's packets, so after resume the
+//                              followers may hold the entry and the new leader may commit it: either outcome
+//                              is legal, never a partial one. Committing while both are paused fails
+//                              window-reached (a commit without quorum).
 //   durability-pending  D5-03  one follower paused before the submit; the moment the node is on the
 //                              leader's head (applied, so committed in the Aeron log by the leader and the
 //                              other follower) with durability not ACKED, that follower is paused too.
@@ -260,7 +264,7 @@ async function finalizeOp(ctx, op, { row, retry, retryVerdict }) {
 
 export const WINDOWS = Object.freeze({
   'post-202': { expect: 'either', pause: 'none', scenarioId: 'D5-01' },
-  processing: { expect: 'absent', pause: 'both', scenarioId: 'D5-02' },
+  processing: { expect: 'either', pause: 'both', scenarioId: 'D5-02' },
   'durability-pending': { expect: 'applied', pause: 'one', scenarioId: 'D5-03' },
   'post-commit': { expect: 'applied', pause: 'none', scenarioId: 'D5-04' },
 });
