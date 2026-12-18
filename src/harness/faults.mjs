@@ -70,8 +70,40 @@ export function createFaultController(target, { execFileImpl = execFile, run, ti
     return record;
   }
 
-  return { member, memberScript };
+  // Relaunch a fully stopped cluster through start-cluster.sh, the supported way to change the jar every
+  // member runs (member.sh refuses a jar its peers were not launched with). Never --fresh: the stores are
+  // kept. The launch record supplies membership, blob store, token source and configuration; `jar` replaces
+  // OAK_CONSENSUS_JAR (its sha256 is recomputed by start-cluster.sh). Used by the store-upgrade campaign.
+  async function relaunch({ jar, waitSeconds = 180 } = {}) {
+    if (!jar) throw new Error('relaunch needs the jar every member should run');
+    const script = path.join(target.lifecycleDir, 'start-cluster.sh');
+    const env = { ...process.env };
+    for (const [key, value] of Object.entries(target.launch ?? {})) {
+      if (RELAUNCH_SKIP.has(key) || value === undefined || value === null || value === '') continue;
+      env[key] = String(value);
+    }
+    if (target.launch?.OAK_VALIDATOR_AUTH !== 'file') delete env.OAK_VALIDATOR_AUTH_TOKEN_FILE;
+    Object.assign(env, { CLUSTER_RUNTIME_ROOT: target.runtimeRoot, LOG_DIR: target.logDir, OAK_CONSENSUS_JAR: jar, PID_DIR: target.pidDir });
+    delete env.OAK_CONSENSUS_JAR_SHA256;
+    delete env.OAK_ALLOW_LIVE_ROOT;
+    const args = ['--no-watchdog', '--no-load-observer', '--wait-seconds', String(waitSeconds)];
+    await run?.event('cluster.relaunch.begin', { args, jar, script });
+    const started = Date.now();
+    const result = await new Promise((resolve) => {
+      execFileImpl(script, args, { env, timeout: Math.max(timeoutMs, (waitSeconds + 120) * 1_000) }, (error, stdout, stderr) => {
+        resolve({ exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stderr: String(stderr ?? ''), stdout: String(stdout ?? '') });
+      });
+    });
+    const record = { elapsedMs: Date.now() - started, exitCode: result.exitCode, jar, stderr: tail(result.stderr), stdout: tail(result.stdout) };
+    await run?.event('cluster.relaunch.end', record);
+    return record;
+  }
+
+  return { member, memberScript, relaunch };
 }
+
+// Launch-record keys a relaunch must not carry over: the jar is replaced, the time and token source are rewritten.
+const RELAUNCH_SKIP = new Set(['LAUNCHED_AT', 'OAK_CONSENSUS_JAR', 'OAK_CONSENSUS_JAR_SHA256', 'OAK_VALIDATOR_AUTH']);
 
 async function healthOf(http, node) {
   const response = await http.request(`${node.url}/health`, { timeout: 2_000 });

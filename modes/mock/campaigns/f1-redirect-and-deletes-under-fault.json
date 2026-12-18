@@ -1,0 +1,9 @@
+{
+  "id": "f1-redirect-and-deletes-under-fault",
+  "title": "F1-03 follower redirect, then single, subtree and namespace envelope deletes and binary writes interleaved with a follower KILL (D7): terminal outcomes, deleted nodes absent everywhere, digests equal",
+  "riskClass": "C",
+  "charter": ["F1-03", "F1-02", "S3-02"],
+  "gate": "D7",
+  "scenario": "redirect-and-deletes-under-fault",
+  "params": { "victims": 2, "subtreeWrites": 3, "namespaceWrites": 2, "smallBytes": 64, "largeBytes": 6144, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180 }
+}

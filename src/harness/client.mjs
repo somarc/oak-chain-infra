@@ -140,6 +140,29 @@ export async function submitWrite(http, target, run, { contentType = 'page', lea
   return submitSigned(http, target, run, { endpoint: '/v1/propose-write', form, kind: 'write', leaderUrl, record: { message, organization } });
 }
 
+// A signed write form, and its binary as the multipart `file` part, without registering anywhere:
+// scenarios that control registration themselves (S3 registration after failover) or send a binary
+// (F1-06) build the form here and send it with submitForm. Envelope writes sign the binary's SHA-256,
+// size and mimeType; a legacy write signs only the message.
+export async function signedWriteForm(http, target, run, {
+  binary = null, contentType = 'page', message, mimeType = 'application/octet-stream', organization, proposalId = newProposalId(), signer, signing,
+}) {
+  const bytes = binary ? Buffer.from(binary) : null;
+  const form = usesEnvelope(target, signing)
+    ? buildEnvelopeWrite({
+      binary: bytes ?? undefined, contentType, domain: await envelopeDomain(http, target, run), key: signer.privateKey, message, mimeType: bytes ? mimeType : undefined, organization,
+    })
+    : buildWrite({ contentType, key: signer.privateKey, message, organization, proposalId });
+  const file = bytes ? { bytes, filename: `harness-${bytes.length}.bin`, mimeType } : null;
+  return { file, form };
+}
+
+export async function signedDeleteForm(http, target, run, { contentPath, proposalId = newProposalId(), signer, signing }) {
+  return usesEnvelope(target, signing)
+    ? buildEnvelopeDelete({ contentPath, domain: await envelopeDomain(http, target, run), key: signer.privateKey })
+    : buildDelete({ contentPath, key: signer.privateKey, proposalId });
+}
+
 // Deletes sign contentPath (legacy) or an OakDelete envelope; like writes they need a registered wallet.
 export async function submitDelete(http, target, run, { contentPath, leaderUrl, proposalId = newProposalId(), signer, signing }) {
   await ensureRegistered(http, target, run, signer);
@@ -171,6 +194,12 @@ export async function registerWallet(http, target, run, signer) {
   const rows = await Promise.all(target.nodes.map((node) => registerOn(http, node.url, run, signer)));
   const leader = await findLeader(http, target);
   return rows.find((row) => row.url === leader?.url) ?? rows[0];
+}
+
+// Register the signer on one member only (S3 registration after failover: a registration is kept
+// only by the validator that received it). One ledger row.
+export function registerOnMember(http, url, run, signer) {
+  return registerOn(http, url, run, signer);
 }
 
 async function registerOn(http, base, run, signer) {

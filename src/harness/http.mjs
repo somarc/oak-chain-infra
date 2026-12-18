@@ -10,7 +10,11 @@ const REDIRECTS_PRESERVING_METHOD = new Set([307, 308]);
 export function createHttp({ authToken = validatorAuthToken(), fetchImpl = globalThis.fetch, timeoutMs = 3_000 } = {}) {
   // `file` ({bytes, filename, mimeType}) turns the form into multipart/form-data with the bytes as
   // the `file` part; fetch sets the boundary, and re-reads the same FormData on a redirect.
-  async function request(url, { file = null, form = null, headers = {}, maxRedirects = 3, method = 'GET', timeout = timeoutMs } = {}) {
+  // `followRedirects: false` returns a 307/308 itself (status, `location`, body) so a caller can assert
+  // the redirect contract (F1-03); `bytes: true` also returns the raw body as a Buffer (blob downloads).
+  async function request(url, {
+    bytes = false, file = null, followRedirects = true, form = null, headers = {}, maxRedirects = 3, method = 'GET', timeout = timeoutMs,
+  } = {}) {
     const body = file ? toMultipart(form ?? {}, file) : (form ? new URLSearchParams(form).toString() : undefined);
     const requestHeaders = { Accept: 'application/json', ...(authToken ? { Authorization: authToken } : {}), ...headers };
     if (form && !file) requestHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
@@ -32,21 +36,32 @@ export function createHttp({ authToken = validatorAuthToken(), fetchImpl = globa
       }
 
       const location = response.headers.get('location');
-      if (REDIRECTS_PRESERVING_METHOD.has(response.status) && location) {
+      if (followRedirects && REDIRECTS_PRESERVING_METHOD.has(response.status) && location) {
         const next = new URL(location, target).toString();
         hops.push({ from: target, status: response.status, to: next });
         target = next;
         continue;
       }
 
-      const text = await response.text();
+      let raw = null;
+      let text;
+      try {
+        if (bytes) {
+          raw = Buffer.from(await response.arrayBuffer());
+          text = raw.toString('utf8');
+        } else {
+          text = await response.text();
+        }
+      } catch (error) {
+        return { error: `body unreadable: ${error instanceof Error ? error.message : String(error)}`, hops, json: null, location, ok: false, status: 0, text: '', url: target };
+      }
       let json = null;
       try {
         json = text ? JSON.parse(text) : null;
       } catch (_error) {
         json = null;
       }
-      return { error: null, hops, json, ok: response.ok, status: response.status, text, url: target };
+      return { ...(bytes ? { bytes: raw } : {}), error: null, hops, json, location, ok: response.ok, status: response.status, text, url: target };
     }
     return { error: `more than ${maxRedirects} redirects`, hops, json: null, ok: false, status: 0, text: '', url: target };
   }

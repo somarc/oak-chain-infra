@@ -1,0 +1,9 @@
+{
+  "id": "q4-mixed-payment-mode",
+  "title": "Mixed payment mode (D4, throwaway only): with a mock leader the first replicated write stops the one local-mode member; the mock members commit and converge; nothing is applied on the stopped member",
+  "riskClass": "C",
+  "charter": ["Q4-01"],
+  "gate": "D4",
+  "scenario": "mixed-payment-mode",
+  "params": { "settleSeconds": 120, "electionSeconds": 90, "stopSeconds": 60, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180 }
+}

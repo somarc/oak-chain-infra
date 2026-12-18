@@ -6,7 +6,7 @@
 # configured size. Whole-cluster lifecycle remains start-cluster.sh / stop-cluster.sh.
 #
 # Membership-critical settings (cluster size, ports, Aeron dirs), the sharding, federation and GC
-# variables and EXTRA_JAVA_OPTS come from the launch record that start-cluster.sh writes to
+# variables, a mixed-mode member's OAK_MIXED_MEMBER* and EXTRA_JAVA_OPTS come from the launch record that start-cluster.sh writes to
 # $PID_DIR/cluster-launch.env, so a restarted member rejoins with the membership, shard map,
 # configuration and blob store (bucket/container; credentials stay in the environment) its peers
 # were launched with. The validator launcher turns them into the member's <store>/config files.
@@ -25,7 +25,7 @@ LAUNCH_RECORD="$PID_DIR/cluster-launch.env"
 STOP_WAIT_SECONDS="${STOP_WAIT_SECONDS:-30}"
 KILL_WAIT_SECONDS="${KILL_WAIT_SECONDS:-10}"
 STOP_ESCALATE="${STOP_ESCALATE:-true}"
-RECORD_KEYS="OAK_CLUSTER_NAME OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT AERON_DIR_BASE AERON_RAMDISK_ROOT OAK_BLOCKCHAIN_MODE EXTRA_JAVA_OPTS OAK_BLOB_BACKEND OAK_BLOB_FILE_PATH OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256 OAK_JAVA_HOME OAK_CONSENSUS_INGRESS_AUTH $OAK_LAUNCH_CONFIG_KEYS"
+RECORD_KEYS="OAK_CLUSTER_NAME OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT AERON_DIR_BASE AERON_RAMDISK_ROOT OAK_BLOCKCHAIN_MODE OAK_MIXED_MEMBER OAK_MIXED_MEMBER_MODE OAK_MIXED_MEMBER_RPC_URL OAK_MIXED_MEMBER_CONTRACT_ADDRESS EXTRA_JAVA_OPTS OAK_BLOB_BACKEND OAK_BLOB_FILE_PATH OAK_BLOB_AWS_BUCKET OAK_BLOB_AWS_REGION OAK_BLOB_AWS_ENDPOINT OAK_BLOB_AZURE_CONTAINER OAK_CONSENSUS_JAR OAK_CONSENSUS_JAR_SHA256 OAK_JAVA_HOME OAK_CONSENSUS_INGRESS_AUTH $OAK_LAUNCH_CONFIG_KEYS"
 MEMBERSHIP_KEYS="OAK_CLUSTER_SIZE OAK_VALIDATOR_HTTP_BASE_PORT OAK_VALIDATOR_HTTP_PORT_STEP AERON_CLUSTER_BASE_PORT"
 # The blob store (by name; lib/blob-storage.sh): every member of a cluster reads and writes the same
 # directory, bucket or container. Credentials are never recorded; they come from the environment.

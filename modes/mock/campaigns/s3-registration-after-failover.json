@@ -1,0 +1,9 @@
+{
+  "id": "s3-registration-after-failover",
+  "title": "Registration after failover (D5): a wallet registered only on the leader writes, the leader stops, and it writes again through the new leader; accepted vs 403 recorded, no write lost or duplicated",
+  "riskClass": "C",
+  "charter": ["S3-04"],
+  "gate": "D5",
+  "scenario": "registration-after-failover",
+  "params": { "mode": "term", "writesBefore": 2, "electionSeconds": 90, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180 }
+}

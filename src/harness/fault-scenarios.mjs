@@ -50,7 +50,7 @@ export async function gateSettled(ctx, scenarioId, label, { deadlineMs = 60_000,
 }
 
 // Commit `count` writes one at a time; returns the committed rows (with their forms).
-async function commitWrites(ctx, { count, label, organization, scenarioId, signer, visibleOn }) {
+export async function commitWrites(ctx, { count, label, organization, scenarioId, signer, visibleOn }) {
   const rows = [];
   const outcomes = [];
   for (let index = 0; index < count; index += 1) {
@@ -73,7 +73,7 @@ async function commitWrites(ctx, { count, label, organization, scenarioId, signe
   return rows;
 }
 
-async function waitVisible(ctx, rows, members, deadlineMs = ctx.convergenceMs) {
+export async function waitVisible(ctx, rows, members, deadlineMs = ctx.convergenceMs) {
   const scope = subset(ctx.target, members);
   return Promise.all(rows.map(async (row) => {
     const started = Date.now();
@@ -91,7 +91,7 @@ function expectedProps(row, signer) {
 }
 
 // Every row present with exactly its submitted values on the given members, identical across them.
-async function assertFidelity(ctx, { label, members, rows, scenarioId, signer }) {
+export async function assertFidelity(ctx, { label, members, rows, scenarioId, signer }) {
   const scope = subset(ctx.target, members);
   const results = await Promise.all(rows.map(async (row) => {
     const reads = await readEverywhere(ctx.http, scope, row.storagePath);
@@ -109,7 +109,7 @@ async function assertFidelity(ctx, { label, members, rows, scenarioId, signer })
 }
 
 // APPLIED / ABSENT / DIVERGENT / UNREADABLE across the given members.
-async function stateOf(ctx, row, members) {
+export async function stateOf(ctx, row, members) {
   const reads = await readEverywhere(ctx.http, subset(ctx.target, members), row.storagePath);
   if (reads.some((read) => read.status !== 200 && read.status !== 404)) return { reads, state: 'UNREADABLE' };
   const applied = reads.filter((read) => read.status === 200 && read.properties?.['oak:proposalId'] === row.proposalId);
@@ -119,7 +119,7 @@ async function stateOf(ctx, row, members) {
 }
 
 // Poll until every row is APPLIED or the deadline passes; the final reading classifies.
-async function resolveByState(ctx, rows, members, deadlineMs = ctx.convergenceMs) {
+export async function resolveByState(ctx, rows, members, deadlineMs = ctx.convergenceMs) {
   const started = Date.now();
   let states = [];
   do {
@@ -131,7 +131,7 @@ async function resolveByState(ctx, rows, members, deadlineMs = ctx.convergenceMs
 }
 
 // Nodes under the write's parent whose name ends with its proposal prefix, on each member.
-async function copiesOf(ctx, row, members) {
+export async function copiesOf(ctx, row, members) {
   const parent = parentOf(row.originalStoragePath ?? row.storagePath);
   const suffix = `-${proposalPrefix(row.proposalId)}`;
   const counts = await Promise.all(members.map(async (id) => {
@@ -144,7 +144,8 @@ async function copiesOf(ctx, row, members) {
 }
 
 // Strict logical-state digest (charter §8) on the given members, via the HTTP segment exporter.
-export async function digestGate(ctx, scenarioId, label, { members = ctx.target.nodes.map((node) => node.id), required = true } = {}) {
+// `jar` overrides the exporter classpath (default: the jar the cluster was launched with).
+export async function digestGate(ctx, scenarioId, label, { jar: exporterJar, members = ctx.target.nodes.map((node) => node.id), required = true } = {}) {
   let exporter;
   try {
     exporter = ctx.exporter ?? await import('./exporter.mjs');
@@ -156,12 +157,12 @@ export async function digestGate(ctx, scenarioId, label, { members = ctx.target.
     return null;
   }
   const scope = subset(ctx.target, members);
-  const jar = launchedJarPath(ctx.target).path;
+  const jar = exporterJar ?? launchedJarPath(ctx.target).path;
   const results = await exporter.exportEverywhere(scope, { jar, paths: ['/'] });
   for (const [index, result] of results.entries()) {
     await ctx.run.writeJson(`exports/${label}-node-${scope.nodes[index].id}.json`, result.export ?? { error: result.error, exitCode: result.exitCode, stderrTail: result.stderrTail });
   }
-  const comparison = exporter.compareExports(results);
+  const comparison = { ...exporter.compareExports(results), results };
   ctx.run.assert({
     assertionId: `digest.${label}`, evidence: `exports/${label}-node-*.json`, kind: required ? 'required' : 'diagnostic',
     expected: `strict recursive state digest of / identical on members ${members.join(',')}`,
@@ -172,11 +173,13 @@ export async function digestGate(ctx, scenarioId, label, { members = ctx.target.
   return comparison;
 }
 
-function context(base, params) {
+// `base.faults` (a controller with member() and relaunch()) replaces lifecycle/member.sh in unit tests.
+export function context(base, params) {
   return {
     ...base,
     convergenceMs: Number(params.convergenceSeconds ?? 60) * 1_000,
-    faults: createFaultController(base.target, { run: base.run }),
+    faults: base.faults ?? createFaultController(base.target, { run: base.run }),
+    stableMs: Number(params.stableSeconds ?? 5) * 1_000,
     recoveryMs: Number(params.recoverySeconds ?? 180) * 1_000,
     terminalMs: Number(params.terminalSeconds ?? 90) * 1_000,
   };
@@ -186,9 +189,28 @@ function context(base, params) {
 // alive and serve /health for a short stability window; if it exits, record why (the tail of its
 // log) and relaunch after a backoff until the recovery deadline. member.sh start reports success
 // once the JVM is launched, so its exit code alone never counts as recovery.
-const validatorLog = (ctx, id) => `${ctx.target.logDir}/validator-${id}.log`;
+export const validatorLog = (ctx, id) => `${ctx.target.logDir}/validator-${id}.log`;
 
-async function logSize(ctx, id) {
+// The validator log written since `fromOffset` (at most `max` bytes), or '' when unreadable.
+export async function logSince(ctx, id, fromOffset = 0, max = 4_000_000) {
+  try {
+    const { open } = await import('node:fs/promises');
+    const handle = await open(validatorLog(ctx, id), 'r');
+    try {
+      const { size } = await handle.stat();
+      const start = size < fromOffset ? 0 : fromOffset;
+      const buffer = Buffer.alloc(Math.min(Math.max(0, size - start), max));
+      await handle.read(buffer, 0, buffer.length, start);
+      return buffer.toString('utf8');
+    } finally {
+      await handle.close();
+    }
+  } catch (_error) {
+    return '';
+  }
+}
+
+export async function logSize(ctx, id) {
   try {
     const { stat } = await import('node:fs/promises');
     return (await stat(validatorLog(ctx, id))).size;
@@ -225,7 +247,7 @@ async function lastError(ctx, id, fromOffset = 0) {
 // stability window. A member whose process exits is logged with the reason from its log and
 // relaunched after a backoff, until the recovery deadline. member.sh start reports success once
 // the JVM is launched, so its exit code alone never counts as recovery.
-async function restartMembers(ctx, scenarioId, ids, { deadlineMs = ctx.recoveryMs, stableMs = 5_000, backoffMs = 5_000 } = {}) {
+export async function restartMembers(ctx, scenarioId, ids, { deadlineMs = ctx.recoveryMs, stableMs = ctx.stableMs ?? 5_000, backoffMs = 5_000 } = {}) {
   const started = Date.now();
   const state = new Map(ids.map((id) => [id, { attempts: [], pid: null, recovered: false, retryAt: 0, upSince: null }]));
   const launch = async (id) => {
@@ -284,9 +306,9 @@ async function restartMembers(ctx, scenarioId, ids, { deadlineMs = ctx.recoveryM
   return state;
 }
 
-const restartMember = (ctx, scenarioId, id, options) => restartMembers(ctx, scenarioId, [id], options);
+export const restartMember = (ctx, scenarioId, id, options) => restartMembers(ctx, scenarioId, [id], options);
 
-async function injectStop(ctx, scenarioId, id, mode) {
+export async function injectStop(ctx, scenarioId, id, mode) {
   const action = mode === 'kill' ? 'kill' : 'stop';
   const result = await ctx.faults.member(action, id);
   const down = await waitMemberDown(ctx.http, ctx.target.nodes[id], { deadlineMs: 60_000 });

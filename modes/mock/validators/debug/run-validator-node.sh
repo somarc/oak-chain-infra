@@ -148,6 +148,14 @@ CLUSTER_RUNTIME_ROOT="${CLUSTER_RUNTIME_ROOT:-$HOME/oak-chain}"
 EXTRA_JAVA_OPTS="${EXTRA_JAVA_OPTS:-}"
 # The OAK_* variables below are read by src/validator-config.mjs; exported with this launcher's defaults.
 export OAK_BLOCKCHAIN_MODE="${OAK_BLOCKCHAIN_MODE:-mock}"
+# One member in another payment mode (campaign q4-mixed-payment-mode, throwaway roots only): start-cluster.sh
+# checks and records OAK_MIXED_MEMBER*, and this launcher applies them to that member alone.
+if [ -n "${OAK_MIXED_MEMBER:-}" ] && [ "$OAK_MIXED_MEMBER" = "$NODE_ID" ]; then
+    export OAK_BLOCKCHAIN_MODE="${OAK_MIXED_MEMBER_MODE:?OAK_MIXED_MEMBER_MODE is required with OAK_MIXED_MEMBER}"
+    export OAK_BLOCKCHAIN_RPC_URL="${OAK_MIXED_MEMBER_RPC_URL:-}"
+    export OAK_BLOCKCHAIN_CONTRACT_ADDRESS="${OAK_MIXED_MEMBER_CONTRACT_ADDRESS:-}"
+    echo "⚠️  Mixed payment mode: validator-$NODE_ID runs in mode $OAK_BLOCKCHAIN_MODE (rpc ${OAK_BLOCKCHAIN_RPC_URL:-unset}, contract ${OAK_BLOCKCHAIN_CONTRACT_ADDRESS:-unset})"
+fi
 export OAK_CLUSTER_ENV="${OAK_CLUSTER_ENV:-test}"
 # Aeron session timeout; our ingress clients keep alive every 1 s.
 export OAK_CLUSTER_SESSION_TIMEOUT_SECONDS="${OAK_CLUSTER_SESSION_TIMEOUT_SECONDS:-30}"

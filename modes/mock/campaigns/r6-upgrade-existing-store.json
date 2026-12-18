@@ -1,0 +1,11 @@
+{
+  "id": "r6-upgrade-existing-store",
+  "title": "R6 store upgrade (D3): a store written by an older jar, stopped whole and started with the current jar, binds to mock on first start and keeps its content and digest",
+  "riskClass": "C",
+  "charter": ["R6-01"],
+  "gate": "D3",
+  "scenario": "upgrade-existing-store",
+  "inputs": { "older-jar": "OAK_UPGRADE_FROM_JAR" },
+  "optionalInputs": { "current-jar": "OAK_UPGRADE_TO_JAR" },
+  "params": { "writes": 3, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180, "exporterJar": "current" }
+}

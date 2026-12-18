@@ -1,0 +1,9 @@
+{
+  "id": "o2-settlement-label-failover",
+  "title": "Settlement label across a leader TERM (D6): survivors answer from replicated state with settlement simulated; a write through the new leader is labelled the same; so is the restarted member",
+  "riskClass": "C",
+  "charter": ["P0-04", "S3-04"],
+  "gate": "D6",
+  "scenario": "settlement-label",
+  "params": { "leaderChange": true, "electionSeconds": 90, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180 }
+}

@@ -17,6 +17,9 @@
 //   java -cp <oak-segment-consensus.jar> tools/state-exporter/StateExporter.java \
 //       --url http://127.0.0.1:8490 --path / [--path /x ...] [--max-nodes N] [--skip-hidden]
 //
+// --store <dir> instead of --url opens a member's local TAR store directory read-only (no lock is
+// taken), for a member whose process has stopped and so serves no HTTP: the same export, from disk.
+//
 // Exit codes: 0 export written; 1 usage; 2 traversal/open failure (UNKNOWN, never a partial
 // export); 3 --max-nodes exceeded. Every error is still one JSON object on stdout.
 //
@@ -102,6 +105,7 @@ public class StateExporter {
         quietLogging();
 
         String url = null;
+        String store = null;
         List<String> paths = new ArrayList<>();
         long maxNodes = Long.MAX_VALUE;
         boolean skipHidden = false;
@@ -109,13 +113,14 @@ public class StateExporter {
             for (int i = 0; i < args.length; i++) {
                 switch (args[i]) {
                     case "--url" -> url = args[++i];
+                    case "--store" -> store = args[++i];
                     case "--path" -> paths.add(args[++i]);
                     case "--max-nodes" -> maxNodes = Long.parseLong(args[++i]);
                     case "--skip-hidden" -> skipHidden = true;
                     default -> throw new IllegalArgumentException("unknown argument " + args[i]);
                 }
             }
-            if (url == null) throw new IllegalArgumentException("--url is required");
+            if ((url == null) == (store == null)) throw new IllegalArgumentException("exactly one of --url and --store is required");
             if (maxNodes < 1) throw new IllegalArgumentException("--max-nodes must be >= 1");
             if (paths.isEmpty()) paths.add("/");
             for (String p : paths) {
@@ -124,7 +129,7 @@ public class StateExporter {
                 }
             }
         } catch (RuntimeException e) {
-            stdout.println(error(url, "usage: " + e.getMessage(), null));
+            stdout.println(error(url != null ? url : store, "usage: " + e.getMessage(), null));
             System.exit(1);
             return;
         }
@@ -134,16 +139,17 @@ public class StateExporter {
         Path tempDir = null;
         try {
             tempDir = Files.createTempDirectory("oak-state-export-");
-            out = new StateExporter(skipHidden, maxNodes).run(url, paths, tempDir.toFile());
+            StateExporter exporter = new StateExporter(skipHidden, maxNodes);
+            out = store != null ? exporter.runLocal(store, paths) : exporter.run(url, paths, tempDir.toFile());
             exit = 0;
         } catch (ExportFailure e) {
-            out = error(url, e.getMessage(), e.path);
+            out = error(url != null ? url : store, e.getMessage(), e.path);
             exit = 2;
         } catch (LimitExceeded e) {
-            out = error(url, e.getMessage(), e.path);
+            out = error(url != null ? url : store, e.getMessage(), e.path);
             exit = 3;
         } catch (Throwable e) {
-            out = error(url, describe(e), null);
+            out = error(url != null ? url : store, describe(e), null);
             exit = 2;
         } finally {
             deleteQuietly(tempDir);
@@ -169,6 +175,26 @@ public class StateExporter {
         }
     }
 
+    // A stopped member's local store: read-only, at the head its journal names.
+    String runLocal(String store, List<String> paths) throws ExportFailure, LimitExceeded {
+        File dir = new File(store);
+        if (!new File(dir, "journal.log").isFile()) throw new ExportFailure("no journal.log in " + store, null, null);
+        ReadOnlyFileStore fileStore;
+        try {
+            fileStore = fileStoreBuilder(dir).withMemoryMapping(false).buildReadOnly();
+        } catch (Exception e) {
+            throw new ExportFailure("cannot open read-only store: " + describe(e), null, e);
+        }
+        String head;
+        try {
+            head = fileStore.getRevisions().getHead().toString();
+        } catch (RuntimeException e) {
+            closeQuietly(fileStore);
+            throw new ExportFailure("cannot read the store head: " + describe(e), null, e);
+        }
+        return export(fileStore, head, "file:" + dir.getAbsolutePath(), paths);
+    }
+
     String run(String url, List<String> paths, File tempDir) throws ExportFailure, LimitExceeded {
         HttpPersistence persistence = persistence(url, System.getenv("OAK_VALIDATOR_AUTH_TOKEN"));
         String head;
@@ -188,6 +214,15 @@ public class StateExporter {
         try {
             // Pin the view to the journal head recorded above, not whatever the builder saw.
             fileStore.setRevision(head);
+        } catch (RuntimeException e) {
+            closeQuietly(fileStore);
+            throw new ExportFailure("cannot pin the journal head: " + describe(e), null, e);
+        }
+        return export(fileStore, head, url, paths);
+    }
+
+    private String export(ReadOnlyFileStore fileStore, String head, String url, List<String> paths) throws ExportFailure, LimitExceeded {
+        try {
             NodeStore store = SegmentNodeStoreBuilders.builder(fileStore).build();
             NodeState root = store.getRoot();
 
@@ -455,6 +490,14 @@ public class StateExporter {
         out.put("error", message);
         out.put("path", path);
         return canonical(out);
+    }
+
+    private static void closeQuietly(ReadOnlyFileStore fileStore) {
+        try {
+            fileStore.close();
+        } catch (Exception ignored) {
+            // read-only store; nothing to flush
+        }
     }
 
     private static String describe(Throwable e) {
