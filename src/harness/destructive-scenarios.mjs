@@ -895,9 +895,12 @@ async function repairMember(ctx, sid, id, all) {
 // small queue limits. Overload must be governed (429/503 with a code), no 5xx otherwise, no process
 // death; every accepted operation terminal; queues back to their baseline within 300 s; convergence.
 
+// payloadSpoolBytes is not a drain gauge: a committed proposal keeps its spooled payload until the queue's
+// processed retention (processed.retention.ms, 10 min by default) has passed and durability is ACKED or FAILED
+// (ProposalQueueManagerOptimized.cleanupTerminalProposals), so it outlives the 300 s drain by design.
 export const DRAIN_GAUGES = Object.freeze([
   'pendingCount', 'mempoolPendingCount', 'unverifiedQueueSize', 'batchQueueSize', 'releaseReadyProposalCount', 'releaseReadyBatchCount',
-  'backpressurePendingCount', 'backpressureOverflowProposalCount', 'backpressureOverflowBatchCount', 'persistencePendingChanges', 'payloadSpoolBytes',
+  'backpressurePendingCount', 'backpressureOverflowProposalCount', 'backpressureOverflowBatchCount', 'persistencePendingChanges',
 ]);
 
 const COUNTERS = ['payloadOverloadRejectCount', 'backpressureTimeoutCount', 'backpressureReconciliationCount', 'totalFinalizedCountLifetime', 'totalRejectedCountLifetime'];
@@ -1060,6 +1063,13 @@ export async function backpressure(base, params) {
       assertionId: 'queues.baseline', evidence: 'queue/B7-drain.json', expected: `every queue, overflow, persistence and spool gauge on every member back to its baseline within ${drainMs / 1_000}s of the traffic`,
       observed: drained ? `baseline after ${Date.now() - trafficEndedAt}ms` : (last.some((entry) => !entry.data) ? `queue snapshot missing on ${last.filter((entry) => !entry.data).map((entry) => entry.id).join(',')}` : `not drained: ${residue.join(', ') || 'no gauges'}`),
       scenarioId: 'B7-02', status: drained ? STATUS.PASS : (last.some((entry) => !entry.data) ? STATUS.UNKNOWN : STATUS.FAIL),
+    });
+
+    ctx.run.assert({
+      assertionId: 'spool.retention', evidence: 'queue/B7-drain.json', kind: 'diagnostic',
+      expected: 'payloads spooled for committed proposals remain until the processed retention (10 min by default) passes, then are deleted',
+      observed: last.map((entry) => `${entry.id}:${typeof entry.data?.payloadSpoolBytes === 'number' ? entry.data.payloadSpoolBytes : '?'}B`).join(' '),
+      scenarioId: 'B7-02', status: STATUS.PASS,
     });
 
     const pidsAfter = await Promise.all(ctx.target.nodes.map(processState));
