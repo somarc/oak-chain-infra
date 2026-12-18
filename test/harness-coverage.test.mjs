@@ -139,13 +139,14 @@ function coverageCluster(root, knobs = {}) {
         ...(k.placeholderHead ? { latestHead: '' } : {}), ...(leader !== null ? { committedHead: `head-${term}` } : {}),
       });
     }
-    if (route === '/v1/consensus/status') return json({ contractVersion: 'consensus.status.v1', currentLeader: leaderUrl, currentRole: role, currentTerm: term, reachableValidators: reachable });
+    const termSource = k.termUnknown ? 'unknown' : 'aeron-log';
+    if (route === '/v1/consensus/status') return json({ contractVersion: 'consensus.status.v1', currentLeader: leaderUrl, currentRole: role, currentTerm: term, reachableValidators: reachable, termSource });
     if (route === '/v1/aeron/cluster-state') {
       return json({
         clusterTime: Date.now(), currentLeader: leaderUrl, internalIngressClient: { lastConnectAt: k.reconnectLoop ? Date.now() : 1_000 + term, reconnectInProgress: false, sessionId: 100 + term, state: 'BOUND' },
         leadershipHistory: history[id], logPosition: 4_096 * term, mediaDriver: { hasCrashed: false, status: 'HEALTHY' },
         memberCount: 3, memberId: id, members: [0, 1, 2].map((member) => ({ memberId: member, role: member === leader ? 'LEADER' : 'FOLLOWER', url: `http://localhost:${ports[member]}` })),
-        quorum: { current: reachable, hasQuorum: reachable >= 2, required: 2, totalMembers: 3 }, role, term,
+        quorum: { current: reachable, hasQuorum: reachable >= 2, required: 2, totalMembers: 3 }, role, term, termSource,
       });
     }
     if (route === '/metrics') {
@@ -157,7 +158,14 @@ function coverageCluster(root, knobs = {}) {
     }
     if (route === '/v1/ops/snapshots/health') return envelope({ currentRole: role, hasQuorum: reachable >= 2, leaderUrl, quorumSize: 2, reachableCount: reachable, totalMembers: 3 });
     if (route === '/v1/ops/snapshots/replication') return k.missingReplication ? json({ code: 'service_unavailable', error: 'x' }, 503) : envelope(lag(isLeader));
-    if (route === '/v1/ops/snapshots/runtime') return envelope({ metrics: { replication: lag(isLeader) }, validator: { selfUrl: `http://localhost:${port}` } });
+    if (route === '/v1/ops/snapshots/runtime') {
+      return envelope({
+        beacon: { epochSource: 'local-clock', externalNetworkPolling: !!k.beaconPolling, mode: 'MOCK' },
+        metrics: { replication: lag(isLeader) },
+        rateLimit: { burstSize: 200, enabled: true, globalRps: 1000, requestsPerSecond: k.rateMismatch ? 100 : 50, writeRps: 10 },
+        validator: { selfUrl: `http://localhost:${port}` },
+      });
+    }
     if (route === '/v1/ops/snapshots/storage') return envelope({ storePath: path.join(root, `validator-${id}`), totalTarSizeBytes: tarSize(id) });
     if (route === '/v1/ops/snapshots/queue' && k.idleQueue && isLeader) {
       const body = await (await base.fetchImpl(url, init)).json();
@@ -375,7 +383,7 @@ test('P9 matrix: every case is a governed refusal against the fake validator, an
 // ---------------------------------------------------------------------------------------
 // P0-04 observability contract
 
-test('p0-observability-contract passes when every surface agrees, and reports the validator gaps as UNKNOWN diagnostics', async () => withRoot(async (root) => {
+test('p0-observability-contract passes when every surface agrees, term source, enforced rate limits and Beacon health included', async () => withRoot(async (root) => {
   const cluster = coverageCluster(root);
   const outcome = await run(root, cluster, 'p0-observability-contract', { 'round-interval-seconds': '0.01' });
   assert.equal(outcome.result.summary.status, 'PASS', outcome.formatted);
@@ -383,9 +391,9 @@ test('p0-observability-contract passes when every surface agrees, and reports th
     assert.equal(outcome.rows[`P0-04 ${row}`], 'PASS', row);
     assert.equal(outcome.kinds[`P0-04 ${row}`], 'required', row);
   }
-  for (const gap of ['beacon.health-fields', 'term.source-marker', 'rate-limit.enforcement']) {
-    assert.equal(outcome.rows[`P0-04 ${gap}`], 'UNKNOWN', gap);
-    assert.equal(outcome.kinds[`P0-04 ${gap}`], 'diagnostic', gap);
+  for (const row of ['beacon.health-fields', 'term.source-marker', 'rate-limit.enforcement']) {
+    assert.equal(outcome.rows[`P0-04 ${row}`], 'PASS', row);
+    assert.equal(outcome.kinds[`P0-04 ${row}`], 'required', row);
   }
   assert.equal(outcome.ledger.length, 0, 'read-only: no mutation');
 }));
@@ -400,6 +408,9 @@ test('p0-observability-contract fails on each contradiction: Prometheus zeroes, 
     ['rateSourceBroken', ['rate-limit.source']],
     ['missingReplication', ['surfaces.answered', 'replication.lag-contract']],
     ['opsWrongLeader', ['ops-proxy.leader']],
+    ['termUnknown', ['term.source-marker']],
+    ['rateMismatch', ['rate-limit.enforcement']],
+    ['beaconPolling', ['beacon.health-fields']],
   ]) {
     await withRoot(async (root) => {
       const outcome = await run(root, coverageCluster(root, { [knob]: true }), 'p0-observability-contract', { 'round-interval-seconds': '0.01', rounds: '1' });

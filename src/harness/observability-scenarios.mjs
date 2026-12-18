@@ -132,6 +132,9 @@ const SOURCES = new Set(['default', 'file', 'env', 'secret']);
 
 // Every rate-limiter attribute names its source; a default-sourced value equals its default and is not
 // marked changed; a changed value is not default-sourced.
+// Runtime snapshot rateLimit key -> RateLimiterTuningConfig attribute id on /v1/config.
+const RATE_LIMIT_KEYS = [['enabled', 'enabled'], ['requestsPerSecond', 'requests.per.second'], ['burstSize', 'burst.size'], ['globalRps', 'global.rps'], ['writeRps', 'write.rps']];
+
 export function rateLimitProblems(configJson) {
   const pid = (configJson?.pids ?? []).find((entry) => String(entry.pid).endsWith('RateLimiterTuningConfig'));
   if (!pid) return { problems: ['RateLimiterTuningConfig missing from /v1/config'], values: null };
@@ -190,17 +193,6 @@ export function beaconLogProblems(text) {
   if (pollers > 1) oneClient.push(`${pollers} "Epoch refresh scheduled" lines`);
   if (countMatches(slice, /Background polling already started/) > 0) oneClient.push('"Background polling already started"');
   return { booted, localClock, noTraffic, oneClient };
-}
-
-// The first value of `key` anywhere in a JSON value (depth-first), or undefined.
-function findKey(value, key, depth = 0) {
-  if (!value || typeof value !== 'object' || depth > 8) return undefined;
-  if (Object.hasOwn(value, key)) return value[key];
-  for (const child of Object.values(value)) {
-    const found = findKey(child, key, depth + 1);
-    if (found !== undefined) return found;
-  }
-  return undefined;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -368,11 +360,14 @@ export async function observabilityContract(base, params) {
     observed: terms.map((round) => round.map(([a, c]) => `${a}/${c}`).join(' ')).join(' | '), scenarioId: sid,
     status: pass(flatTerms.every((value) => Number.isInteger(value) && value >= 0) && new Set(flatTerms).size === 1),
   });
-  const marker = findKey(last.nodes.map((node) => node.raw), 'termSource') ?? findKey(last.nodes.map((node) => node.raw), 'leadershipTermKnown');
+  // termSource: aeron-log once a term event (or a snapshot holding the term) is applied, unknown before (jackrabbit-oak #46).
+  const termSources = last.nodes.map((node) => ({ aeron: node.raw?.aeron?.termSource, consensus: node.raw?.consensus?.termSource, id: node.id }));
   assert({
-    assertionId: 'term.source-marker', evidence: 'samples.ndjson', expected: 'a field saying whether the term is native (applied from the log) or not yet known', kind: 'diagnostic',
-    note: 'validator gap: leadershipTermKnown (AeronConsensusEngine) is not served; before the first term event a member reports term 0, indistinguishable from term 0',
-    observed: marker === undefined ? 'no such field on any surface' : `found ${JSON.stringify(marker)}`, scenarioId: sid, status: marker === undefined ? STATUS.UNKNOWN : STATUS.PASS,
+    assertionId: 'term.source-marker', evidence: 'samples.ndjson',
+    expected: 'with a leader agreed, every member marks its term native: termSource aeron-log on /v1/consensus/status and /v1/aeron/cluster-state',
+    observed: termSources.map((entry) => `${entry.id}: ${entry.consensus ?? 'absent'}/${entry.aeron ?? 'absent'}`).join(' '), scenarioId: sid,
+    status: termSources.some((entry) => entry.consensus === undefined && entry.aeron === undefined) ? STATUS.UNKNOWN
+      : pass(termSources.every((entry) => entry.consensus === 'aeron-log' && entry.aeron === 'aeron-log')),
   });
 
   // Leadership history: observation time and cluster time both set; the leader's newest entry carries the current term.
@@ -427,9 +422,20 @@ export async function observabilityContract(base, params) {
     assertionId: 'rate-limit.cluster-consistent', evidence: 'observability/P0-04-once.json', expected: 'the same effective rate limits on every member', kind: 'diagnostic',
     observed: distinct.size === 1 ? 'identical' : brief(limits.map((entry) => `${entry.id}: ${JSON.stringify(entry.values)}`)), scenarioId: sid, status: pass(distinct.size === 1),
   });
+  // The running limiter's settings (runtime snapshot rateLimit, jackrabbit-oak #46) against /v1/config.
+  const enforcement = last.nodes.map((node) => {
+    const enforced = node.snapshots.runtime.json?.data?.rateLimit ?? null;
+    const configured = limits.find((entry) => entry.id === node.id)?.values ?? null;
+    if (!enforced || !configured) return { id: node.id, missing: !enforced ? 'rateLimit not served' : 'no RateLimiterTuningConfig' };
+    const diffs = RATE_LIMIT_KEYS.filter(([, id]) => id in configured)
+      .filter(([key, id]) => JSON.stringify(enforced[key]) !== JSON.stringify(configured[id]))
+      .map(([key, id]) => `${key} ${JSON.stringify(enforced[key])} vs ${id} ${JSON.stringify(configured[id])}`);
+    return { diffs, id: node.id };
+  });
   assert({
-    assertionId: 'rate-limit.enforcement', evidence: 'observability/P0-04-once.json', expected: 'a surface reporting the limits the running rate limiter enforces, to compare with /v1/config', kind: 'diagnostic',
-    note: 'validator gap: RateLimiter.RateLimitMetrics is not served by any route', observed: 'not observable', scenarioId: sid, status: STATUS.UNKNOWN,
+    assertionId: 'rate-limit.enforcement', evidence: 'samples.ndjson', expected: 'the limits the running rate limiter enforces (runtime snapshot rateLimit) equal /v1/config on every member',
+    observed: enforcement.map((entry) => `${entry.id}: ${entry.missing ?? (entry.diffs.length ? entry.diffs.join('; ') : 'equal')}`).join(' | '), scenarioId: sid,
+    status: enforcement.some((entry) => entry.missing) ? STATUS.UNKNOWN : pass(enforcement.every((entry) => entry.diffs.length === 0)),
   });
 
   // Segment byte gauge: top-level data*.tar logical bytes of the store, not Aeron files or allocation.
@@ -469,12 +475,13 @@ export async function observabilityContract(base, params) {
     assertionId: 'mode.mock', evidence: 'observability/P0-04-once.json', expected: '/v1/blockchain/config mode is mock on every member (the Beacon rows are the mock contract)',
     observed: modes.map(String).join(','), scenarioId: sid, status: pass(modes.every((mode) => mode === 'mock')),
   });
-  const epochSource = findKey(last.nodes.map((node) => [node.raw, node.snapshots]), 'epochSource');
+  // The live Beacon client's health (runtime snapshot beacon, jackrabbit-oak #46).
+  const beacons = last.nodes.map((node) => ({ beacon: node.snapshots.runtime.json?.data?.beacon ?? null, id: node.id }));
   assert({
-    assertionId: 'beacon.health-fields', evidence: 'samples.ndjson', expected: 'Beacon health reports epochSource=local-clock and externalNetworkPolling=false', kind: 'diagnostic',
-    note: 'validator gap: BeaconChainClient.getHealthStatus() (epochSource, externalNetworkPolling) is only logged, no route serves it; the log rows below assert the same facts',
-    observed: epochSource === undefined ? 'not served on any sampled surface' : `epochSource ${JSON.stringify(epochSource)}`, scenarioId: sid,
-    status: epochSource === undefined ? STATUS.UNKNOWN : pass(epochSource === 'local-clock'),
+    assertionId: 'beacon.health-fields', evidence: 'samples.ndjson', expected: 'every member\'s Beacon health reports epochSource=local-clock and externalNetworkPolling=false',
+    observed: beacons.map((entry) => `${entry.id}: ${entry.beacon ? `${entry.beacon.epochSource}/${entry.beacon.externalNetworkPolling}` : 'not served'}`).join(' '), scenarioId: sid,
+    status: beacons.some((entry) => !entry.beacon) ? STATUS.UNKNOWN
+      : pass(beacons.every((entry) => entry.beacon.epochSource === 'local-clock' && entry.beacon.externalNetworkPolling === false)),
   });
   const beacon = once.map((entry) => ({ id: entry.id, ...beaconLogProblems(entry.log) }));
   for (const [assertionId, key, expected] of [
