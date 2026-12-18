@@ -362,6 +362,30 @@ test('probe reads pid files and validator health without touching real ports', a
   }
 });
 
+test('the OPS proxy probe sends the validator token and member health probes do not', async () => {
+  const root = await tempRuntime();
+  try {
+    await writeFile(path.join(root, 'pids/ops-proxy.pid'), `${process.pid}\n`);
+    const config = await resolveConsoleConfig({
+      env: { HOME: '/h', CLUSTER_RUNTIME_ROOT: root, OAK_VALIDATOR_HTTP_BASE_PORT: '18090', OAK_VALIDATOR_AUTH_TOKEN: 'tok-123' },
+      repoRoot,
+    });
+    const auth = new Map();
+    const fetchImpl = async (url, init = {}) => {
+      auth.set(url, init.headers?.Authorization ?? null);
+      if (url === `http://127.0.0.1:${config.opsPort}/ops/v1/overview`) {
+        return new Response('{}', { status: init.headers?.Authorization === 'Bearer tok-123' ? 200 : 401 });
+      }
+      throw new Error('connection refused');
+    };
+    const snapshot = await probeCluster(config, { fetchImpl, psImpl: async () => new Map() });
+    assert.equal(snapshot.ops.code, 200, 'the proxy answers the console because the probe carries the token');
+    assert.equal(auth.get('http://127.0.0.1:18090/health'), null, 'public /health is probed without a token');
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 function run(command, args, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd: repoRoot, env, stdio: ['ignore', 'pipe', 'pipe'] });
