@@ -229,19 +229,21 @@ async function ensureRegistered(http, target, run, signer) {
   await Promise.all(target.nodes.filter((node) => !done.has(node.url)).map((node) => registerOn(http, node.url, run, signer)));
 }
 
-export async function fetchOperation(http, target, operationId) {
-  const leader = await findLeader(http, target);
-  if (!leader) return { leader: null, response: null };
+export async function fetchOperation(http, target, operationId, leaderHint = null) {
+  const leader = await findLeader(http, target, leaderHint);
+  if (!leader) return { leader: null, node: null, response: null };
   const response = await http.request(`${leader.url}/v1/ops/operations/${encodeURIComponent(operationId)}`);
-  return { leader: leader.url, response };
+  return { leader: leader.url, node: leader, response };
 }
 
 export async function reconcile(http, target, run, operationId, { deadlineMs = 90_000, intervalMs = 1_000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   const started = Date.now();
   let lastState = null;
   let last = { leader: null, status: null };
+  let leaderNode = null;
   while (Date.now() - started <= deadlineMs) {
-    const { leader, response } = await fetchOperation(http, target, operationId);
+    const { leader, node, response } = await fetchOperation(http, target, operationId, leaderNode);
+    leaderNode = node;
     const status = response?.status === 200 ? response.json : null;
     last = { httpStatus: response?.status ?? 0, leader, status };
     if (status?.state && status.state !== lastState) {

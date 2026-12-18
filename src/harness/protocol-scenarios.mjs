@@ -80,13 +80,15 @@ export function malformedCases({ committed, other, signer, unregistered }) {
     { id: 'status-id-not-hex', method: 'GET', path: '/v1/proposals/zz/status' },
     { id: 'blob-id-not-hex', method: 'GET', path: '/api/blob/zz-not-hex' },
     { id: 'blob-traversal', method: 'GET', path: '/api/blob/..%2F..%2F..%2Fetc%2Fpasswd' },
-    { id: 'download-url-id-not-hex', method: 'GET', path: '/v1/binary/download-url/zz' },
+    // Blob ids are [A-Za-z0-9._-]{1,256} (BlobUrlSigner), so 'zz' is valid and an unconfigured member honestly
+    // answers 503 blob_url_signing_not_configured; '~' is outside the rule, so the id must be refused first.
+    { id: 'download-url-id-malformed', method: 'GET', path: '/v1/binary/download-url/not~an~id' },
     { id: 'explore-traversal', method: 'GET', path: `/api/explore?path=${encodeURIComponent('/../../../etc/passwd')}` },
     { auth: true, headers: { Authorization: '' }, id: 'auth-missing', method: 'GET', path: '/v1/config' },
     { auth: true, headers: { Authorization: `Bearer wrong-${randomBytes(8).toString('hex')}` }, id: 'auth-wrong', method: 'GET', path: '/v1/config' },
-    // Legacy contentType is not validated at ingress and is joined into the storage path
-    // (WriteProposalHandler: contentRoot + "/" + contentType + "-" + …): last, so a wrong acceptance
-    // cannot hide the cases above.
+    // Legacy contentType is joined into the storage path (WriteProposalHandler: contentRoot + "/" +
+    // contentType + "-" + …) and must be refused at ingress (jackrabbit-oak #43): last, so a wrong
+    // acceptance cannot hide the cases above.
     { id: 'legacy-content-type-traversal', ...write({ contentType: '../../escape' }) },
   ];
 }

@@ -65,7 +65,14 @@ export function leadersIn(sample) {
   return sample.nodes.filter((node) => String(node.health.role).toUpperCase() === 'LEADER');
 }
 
-export async function findLeader(http, target) {
+// A hinted member that still answers LEADER is the leader; otherwise every member is asked and exactly
+// one must answer LEADER. Pollers pass the last leader so a paused member's 2 s health timeout is paid
+// once, not on every poll (S3-03 measured the harness, not the commit, before this).
+export async function findLeader(http, target, hint = null) {
+  if (hint) {
+    const response = await http.request(`${hint.url}/health`, { timeout: 2_000 });
+    if (String(response.json?.currentRole ?? '').toUpperCase() === 'LEADER') return hint;
+  }
   const answers = await Promise.all(target.nodes.map(async (node) => {
     const response = await http.request(`${node.url}/health`, { timeout: 2_000 });
     return { node, role: String(response.json?.currentRole ?? '').toUpperCase() };

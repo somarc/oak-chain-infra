@@ -122,7 +122,7 @@ export async function followerPause(base, params) {
     const pausedAt = Date.now();
     const during = [];
     for (let index = 0; index < writes && Date.now() - pausedAt < writeWindowMs; index += 1) {
-      during.push(await runOp(ctx, { client: 'a', kind: 'write', label: `paused-${index}`, message: `oak harness ${sid} paused ${index} ${ctx.run.id}`, organization, signer }));
+      during.push(await runOp(ctx, { client: 'a', kind: 'write', label: `paused-${index}`, leaderUrl: ctx.target.nodes[pre.leader.id].url, message: `oak harness ${sid} paused ${index} ${ctx.run.id}`, organization, signer }));
     }
     ctx.run.assert({
       assertionId: 'majority.commits', evidence: 'ledger.ndjson', expected: `${writes} writes COMMITTED by the majority (members ${majority.join(',')}) while member ${victim} is paused, within ${Math.round(writeWindowMs) / 1_000}s`,
