@@ -310,10 +310,10 @@ function pidAlive(pid) {
   }
 }
 
-async function probeHttp(fetchImpl, url, { method = 'GET', timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+async function probeHttp(fetchImpl, url, { method = 'GET', timeoutMs = PROBE_TIMEOUT_MS, token = '' } = {}) {
   try {
     const response = await fetchImpl(url, {
-      headers: { Accept: 'application/json' },
+      headers: token ? { Accept: 'application/json', Authorization: `Bearer ${token}` } : { Accept: 'application/json' },
       method,
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -394,7 +394,8 @@ export async function probeCluster(config, deps = {}) {
     })),
     (async () => {
       const pid = await readPid(pidFile('ops-proxy.pid'));
-      const probe = await probeHttp(fetchImpl, `http://127.0.0.1:${config.opsPort}/ops/v1/overview`, { timeoutMs });
+      const probe = await probeHttp(fetchImpl, `http://127.0.0.1:${config.opsPort}/ops/v1/overview`,
+        { timeoutMs, token: config.authToken });
       return { alive: pidAlive(pid), code: probe.code, pid };
     })(),
     Promise.all(['caffeinate.pid', 'validator-watchdog.pid', 'load-bottleneck-observer.pid']

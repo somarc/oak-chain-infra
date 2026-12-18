@@ -73,7 +73,7 @@ After load ends, wait for drain and sample every 30s for at least 20 minutes:
 ```bash
 for i in $(seq 1 40); do
   TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  O=$(curl -s http://127.0.0.1:8787/ops/v1/overview)
+  O=$(oak_vcurl -s http://127.0.0.1:8787/ops/v1/overview)
   echo "$TS pending=$(echo "$O" | jq -r '.data.queue.pending') verified=$(echo "$O" | jq -r '.data.queue.verifier.successCount') finalized=$(echo "$O" | jq -r '.data.queue.processed // 0') lag=$(echo "$O" | jq -r '.data.replication.maxLagMs')"
   sleep 30
 done | tee "$HOME/oak-chain/logs/drain-window-$(date +%Y%m%d-%H%M%S).log"
