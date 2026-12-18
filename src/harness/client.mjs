@@ -8,7 +8,9 @@
 
 import { performance } from 'node:perf_hooks';
 
-import { buildDelete, buildWrite, newProposalId as newTxProposalId, testKey } from '../tx.mjs';
+import {
+  buildDelete, buildEnvelopeDelete, buildEnvelopeWrite, buildWrite, newProposalId as newTxProposalId, parseEnvelopeDomain, testKey,
+} from '../tx.mjs';
 import { findLeader } from './observe.mjs';
 
 export const OUTCOME = Object.freeze({
@@ -24,6 +26,44 @@ export const newProposalId = newTxProposalId;
 // hold, as the runtime contract requires (modes/mock/TRANSACTION-CONTRACT.md).
 export function harnessSigner(seed) {
   return testKey(`harness/${seed}`);
+}
+
+// How harness writes and deletes are signed. `legacy` is EIP-191 over message / contentPath with a
+// client-chosen proposalId; `envelope` is the EIP-712 admission envelope (proposalId = digest).
+// Default legacy until the validator change is merged; opt in with --envelope or OAK_TX_ENVELOPE=1.
+export const SIGNING = Object.freeze({ ENVELOPE: 'envelope', LEGACY: 'legacy' });
+
+export function signingMode({ env = process.env, options = {} } = {}) {
+  const truthy = (value) => value === true || /^(1|true|yes|on)$/i.test(String(value ?? '').trim());
+  if (options.envelope !== undefined) return truthy(options.envelope) ? SIGNING.ENVELOPE : SIGNING.LEGACY;
+  return truthy(env.OAK_TX_ENVELOPE) ? SIGNING.ENVELOPE : SIGNING.LEGACY;
+}
+
+// The cluster's EIP-712 domain from GET /v1/blockchain/config (token-authenticated through `http`),
+// asked of the leader first, then any member; fetched once per run. Throws when no member
+// publishes one: a validator without signed admission cannot take envelopes.
+const domains = new WeakMap();
+export function envelopeDomain(http, target, run) {
+  if (!domains.has(run)) {
+    const pending = (async () => {
+      const leader = await findLeader(http, target);
+      const urls = [...new Set([leader?.url, ...target.nodes.map((node) => node.url)].filter(Boolean))];
+      const answers = [];
+      for (const url of urls) {
+        const response = await http.request(`${url}/v1/blockchain/config`);
+        answers.push(`${url} http ${response.status}`);
+        const domain = response.status === 200 ? parseEnvelopeDomain(response.json) : null;
+        if (domain) {
+          await run.event('envelope.domain', { domain, from: url });
+          return domain;
+        }
+      }
+      throw new Error(`no member publishes envelopeDomain on /v1/blockchain/config (${answers.join('; ')})`);
+    })();
+    pending.catch(() => domains.delete(run));
+    domains.set(run, pending);
+  }
+  return domains.get(run);
 }
 
 // Map the ops.v1 lifecycle to charter outcomes. Returns null while still in flight.
@@ -52,14 +92,16 @@ function truncate(text, max = 2_000) {
 
 // One POST to the leader (or `leaderUrl` when the caller already resolved it, so a burst can
 // leave back to back), recorded as one ledger row.
-async function submitSigned(http, target, run, { endpoint, form, kind, leaderUrl, record }) {
+// `file` ({bytes, filename, mimeType}) is sent as the multipart `file` part.
+async function submitSigned(http, target, run, { endpoint, file = null, form, kind, leaderUrl, record }) {
   const leader = leaderUrl ? { url: leaderUrl } : await findLeader(http, target);
   const base = leader?.url ?? target.nodes[0].url;
   const invokedAt = new Date().toISOString();
   const started = performance.now();
-  const response = await http.request(`${base}${endpoint}`, { form, method: 'POST', timeout: 30_000 });
+  const response = await http.request(`${base}${endpoint}`, { file, form, method: 'POST', timeout: 30_000 });
   const row = {
     body: truncate(response.text),
+    errorCode: response.json?.code ?? response.json?.error?.code ?? response.json?.errorCode ?? null,
     error: response.error,
     hops: response.hops,
     httpStatus: response.status,
@@ -70,26 +112,40 @@ async function submitSigned(http, target, run, { endpoint, form, kind, leaderUrl
     operationId: response.json?.operationId ?? null,
     proposalId: form.proposalId,
     signature: form.signature,
+    signing: form.envelopeVersion ? `envelope-v${form.envelopeVersion}` : SIGNING.LEGACY,
     wallet: form.walletAddress,
+    ...(file ? { upload: { filename: file.filename ?? null, mimeType: file.mimeType ?? null, size: file.bytes?.length ?? null } } : {}),
     ...record,
     storagePath: response.json?.storagePath ?? record.storagePath ?? null,
   };
   await run.appendLedger(row);
   // The signed form travels with the returned row (not the ledger, which already holds the
   // signature) so a scenario can resend the identical proposal: resubmit() below.
-  return { ...row, endpoint, form };
+  return { ...row, endpoint, file, form };
 }
 
-export async function submitWrite(http, target, run, { contentType = 'page', leaderUrl, message, organization, proposalId = newProposalId(), signer }) {
+// Submit a form the caller built (and possibly broke on purpose, F1-04): no registration, one ledger row.
+export function submitForm(http, target, run, { endpoint, file, form, kind, leaderUrl, record = {} }) {
+  return submitSigned(http, target, run, { endpoint, file, form, kind, leaderUrl, record });
+}
+
+const usesEnvelope = (target, signing) => (signing ?? target.signing) === SIGNING.ENVELOPE;
+
+// Envelope mode: proposalId is the envelope digest, so a caller's proposalId is ignored.
+export async function submitWrite(http, target, run, { contentType = 'page', leaderUrl, message, organization, proposalId = newProposalId(), signer, signing }) {
   await ensureRegistered(http, target, run, signer);
-  const form = buildWrite({ contentType, key: signer.privateKey, message, organization, proposalId });
+  const form = usesEnvelope(target, signing)
+    ? buildEnvelopeWrite({ contentType, domain: await envelopeDomain(http, target, run), key: signer.privateKey, message, organization })
+    : buildWrite({ contentType, key: signer.privateKey, message, organization, proposalId });
   return submitSigned(http, target, run, { endpoint: '/v1/propose-write', form, kind: 'write', leaderUrl, record: { message, organization } });
 }
 
-// Deletes sign contentPath; like writes they need a registered wallet.
-export async function submitDelete(http, target, run, { contentPath, leaderUrl, proposalId = newProposalId(), signer }) {
+// Deletes sign contentPath (legacy) or an OakDelete envelope; like writes they need a registered wallet.
+export async function submitDelete(http, target, run, { contentPath, leaderUrl, proposalId = newProposalId(), signer, signing }) {
   await ensureRegistered(http, target, run, signer);
-  const form = buildDelete({ contentPath, key: signer.privateKey, proposalId });
+  const form = usesEnvelope(target, signing)
+    ? buildEnvelopeDelete({ contentPath, domain: await envelopeDomain(http, target, run), key: signer.privateKey })
+    : buildDelete({ contentPath, key: signer.privateKey, proposalId });
   return submitSigned(http, target, run, { endpoint: '/v1/propose-delete', form, kind: 'delete', leaderUrl, record: { storagePath: contentPath } });
 }
 
@@ -101,7 +157,7 @@ export async function resubmit(http, target, run, original, { leaderUrl } = {}) 
   const record = original.kind === 'delete'
     ? { retryOf: original.proposalId, storagePath: original.storagePath }
     : { message: original.message, organization: original.organization, retryOf: original.proposalId };
-  const row = await submitSigned(http, target, run, { endpoint: original.endpoint, form: original.form, kind: original.kind, leaderUrl, record });
+  const row = await submitSigned(http, target, run, { endpoint: original.endpoint, file: original.file, form: original.form, kind: original.kind, leaderUrl, record });
   // A retried write answers with the path its own (new) contentId would get; keep both.
   return { ...row, originalStoragePath: original.storagePath };
 }

@@ -4,6 +4,8 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { SCENARIOS as ADMISSION_SCENARIOS } from './admission-scenarios.mjs';
+import { signingMode } from './client.mjs';
 import { compactStamp, createRun, STATUS } from './evidence.mjs';
 import { FAULT_SCENARIOS } from './fault-scenarios.mjs';
 import { waitSettled } from './faults.mjs';
@@ -13,7 +15,7 @@ import { authorizeRiskClass, captureProvenance, describeTarget, processState, re
 
 const CAMPAIGN_DIR = 'modes/mock/campaigns';
 const SUITE_DIR = 'modes/mock/campaigns/suites';
-const SCENARIOS = Object.freeze({ ...BASE_SCENARIOS, ...FAULT_SCENARIOS });
+const SCENARIOS = Object.freeze({ ...BASE_SCENARIOS, ...FAULT_SCENARIOS, ...ADMISSION_SCENARIOS });
 const PARAM_OPTIONS = {
   'concurrency': 'concurrency',
   'convergence-seconds': 'convergenceSeconds',
@@ -21,6 +23,7 @@ const PARAM_OPTIONS = {
   'recovery-seconds': 'recoverySeconds',
   'rounds': 'rounds',
   'sample': 'sample',
+  'settle-seconds': 'settleSeconds',
   'terminal-seconds': 'terminalSeconds',
 };
 
@@ -60,9 +63,12 @@ async function loadAcceptedRecords(dir) {
   return records;
 }
 
-export async function runCampaign(name, options = {}, { env = process.env, fetchImpl, log = () => {}, repoRoot }) {
+// `exporter` replaces ./exporter.mjs (tests inject a fake so no JVM ever reads a validator).
+// Signing: --envelope or OAK_TX_ENVELOPE=1 signs harness writes and deletes as EIP-712 envelopes.
+export async function runCampaign(name, options = {}, { env = process.env, exporter, fetchImpl, log = () => {}, repoRoot }) {
   const campaign = await loadCampaign(repoRoot, name);
-  const target = await resolveTarget({ env, options, repoRoot });
+  const signing = signingMode({ env, options });
+  const target = { ...(await resolveTarget({ env, options, repoRoot })), signing };
   const approvals = authorizeRiskClass(target, campaign.riskClass, options);
   const params = { ...(campaign.params ?? {}) };
   for (const [option, param] of Object.entries(PARAM_OPTIONS)) {
@@ -86,6 +92,7 @@ export async function runCampaign(name, options = {}, { env = process.env, fetch
     riskClass: campaign.riskClass,
     runId: run.id,
     seed,
+    signing,
     startedAt: run.startedAt,
     target: describeTarget(target),
   };
@@ -93,7 +100,7 @@ export async function runCampaign(name, options = {}, { env = process.env, fetch
   await run.event('campaign.start', { approvals, campaign: campaign.id, riskClass: campaign.riskClass });
 
   try {
-    await SCENARIOS[campaign.scenario]({ acceptedRecords, http, manifest, run, seed, target }, params);
+    await SCENARIOS[campaign.scenario]({ acceptedRecords, exporter, http, manifest, run, seed, target }, params);
   } catch (error) {
     run.assert({
       assertionId: 'harness.error', expected: 'scenario completes', observed: error instanceof Error ? error.message : String(error),
@@ -195,7 +202,7 @@ export function renderSuiteReport({ manifest, results, suite, summary }) {
   return `${lines.join('\n')}\n`;
 }
 
-export async function runSuite(name, options = {}, { env = process.env, fetchImpl, log = () => {}, repoRoot, settle = waitSettled }) {
+export async function runSuite(name, options = {}, { env = process.env, exporter, fetchImpl, log = () => {}, repoRoot, settle = waitSettled }) {
   const { campaigns, suite } = await loadSuite(repoRoot, name);
   const target = await resolveTarget({ env, options, repoRoot });
   for (const campaign of campaigns) authorizeRiskClass(target, campaign.riskClass, options);
@@ -215,7 +222,7 @@ export async function runSuite(name, options = {}, { env = process.env, fetchImp
   let abortReason = null;
   for (const campaign of campaigns) {
     log(`▶ ${campaign.id} (class ${campaign.riskClass})`);
-    const result = await runCampaign(campaign.id, { ...options, 'runs-dir': dir }, { env, fetchImpl, log, repoRoot });
+    const result = await runCampaign(campaign.id, { ...options, 'runs-dir': dir }, { env, exporter, fetchImpl, log, repoRoot });
     const tsv = await readFile(path.join(result.dir, 'assertions.tsv'), 'utf8');
     const failing = tsv.trim().split('\n').slice(1).map((line) => line.split('\t'))
       .filter(([, , kind, , , status]) => kind === 'required' && status !== STATUS.PASS)

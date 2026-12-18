@@ -39,6 +39,29 @@ Accepted as form-urlencoded or multipart (`http/server/handlers/WriteProposalHan
 | `contentPath` | **Required.** |
 | `signature` | **Required.** **Target contract (decided): `personal_sign` over exactly `contentPath`**, matching the SDK's `signDeleteProposal`. **Before `2ae8d600e1`:** the queued DELETE carried `message = ""` (`ProposalQueueManagerOptimized.java:1603`), so chain-backed verification was over the **empty string**, binding nothing. Fixed in `2ae8d600e1` (on `feature/blockchain-aem-poc`). It verifies over `contentPath` at API entry (401), in the verifier and on apply, in every mode including mock. |
 
+## Signed admission envelope (EIP-712), being introduced
+
+Design: W3 signed admission envelope (§2.1–2.4, §2.8). The validator side is not merged yet; the cluster setting `admission.envelope` (`legacy`, `both`, `required`) decides which forms it accepts, and chain modes will always require the envelope. Until the policy flips, this repo still signs legacy forms by default.
+
+- **Signature:** `eth_signTypedData_v4` by `walletAddress` over `OakWrite` or `OakDelete`; 65 bytes r‖s‖v, v = 27/28.
+- **`proposalId` is the digest:** `keccak256(0x1901 ‖ domainSeparator ‖ hashStruct(value))`. The validator recomputes it from the received fields, message and binary bytes, so a captured signature cannot be resent under another id.
+- **Domain:** `{name: "Oak Chain", version: "1", chainId, salt}`, where `salt` is the cluster's genesis `integrityDigest`. Mock has **no** `chainId` field. Published at `GET /v1/blockchain/config` as `envelopeDomain`; clients read it and never hard-code it.
+- **Types** (field order is part of the hash):
+  - `OakWrite(address wallet,string namespace,string organization,string contentType,bytes32 messageHash,bytes32 binarySha256,uint64 binarySize,string mimeType,uint64 createdAt,uint64 deadline,bytes32 salt)`
+  - `OakDelete(address wallet,string namespace,string contentPath,uint64 deadline,bytes32 salt)`
+  - `messageHash` = keccak256 of the UTF-8 message. Without a binary, `binarySha256` is 32 zero bytes, `binarySize` is 0 and `mimeType` is `""`. `namespace` is `""` for the signer's own wallet. `createdAt` is client time in ms; `deadline` is in seconds and checked at admission only. `salt` is 32 random bytes.
+- **Form fields:**
+  - every envelope: `envelopeVersion=1`, `walletAddress`, `signature`, `proposalId` (the digest), `deadline`, `salt`, and `ethereumTxHash` (still the proposal id in mock);
+  - writes add `message`, `contentType`, `organization`, `namespace`, `mimeType` and `createdAt`. A binary still goes as the multipart `file` part: its SHA-256 and size are signed, not sent;
+  - deletes add `contentPath` and `namespace`;
+  - signed strings are sent even when empty.
+- **Write path:** derived from signed fields, `<namespace root>/<organization>/content/<contentType>-<createdAt>-<proposalId[2..10]>`.
+- **Refusals under `required`** (campaign `d1-admission-envelope`):
+  - a legacy form: `400 envelope_required`;
+  - a proposalId that is not the digest: `400 proposal_id_mismatch`;
+  - a swapped binary, a tampered message or a passed deadline: a 4xx whose code the design leaves open;
+  - a resent envelope: the existing duplicate refusal (`409 duplicate_proposal`).
+
 ## Runtime gaps found against valid transactions
 
 All found by conformant clients (harness campaigns, load runs) and fixed on `feature/blockchain-aem-poc` at `7ddf1535bc`. A cluster still running an older jar shows them until it is rebuilt.
@@ -58,9 +81,10 @@ Still open (source-confirmed, not reproduced): packing sorts a wallet's proposal
 
 `src/tx.mjs` (CLI: `oak-chain tx key|write|delete|verify`, `--namespace 0x…` for federated writes and deletes) is the single builder that every script and the harness use.
 - **Proof against the runtime:** `test/tx.test.mjs` verifies its signatures with the validator jar's own `EthereumSignatureVerifier`, covering ASCII, empty, quotes, unicode, astral characters, content paths and long messages, plus a standard EIP-191 signature over non-ASCII text (accepted) and an old UTF-16-length one (rejected). Wrong signers and wrong messages must be rejected. `OAK_CONSENSUS_JAR` points the test at another build of the jar.
+- **Envelopes:** `buildEnvelopeWrite` and `buildEnvelopeDelete` take the cluster `domain` (from `fetchEnvelopeDomain(baseUrl)`, which reads `envelopeDomain` with the validator token). `verifyEnvelopeForm` recomputes the digest from received fields the way the validator's entry checkpoint does. `test/tx.test.mjs` reproduces the ethers 6.15 golden vectors in `fixtures/oak-envelope-vectors.json` exactly: domain separator, struct hash, digest and signature, for mock and chain domains, a UTF-8 message, a binary (`fixtures/binaries/do-it-live.jpeg`) and deletes. The harness signs envelopes with `--envelope` or `OAK_TX_ENVELOPE=1`; the default stays legacy until the validator change is merged.
 - **Test keys:** deterministic and public by design (`--index N`, or `--prefix HH` for a shard-local wallet). They exist only for test traffic.
 
 ## Open contract questions (owner: jackrabbit-oak)
 
-1. **What a write signature binds.** It covers `message` only, not `proposalId`, path or `organization`. Is that the intended authorization scope?
+1. **What a write signature binds.** Legacy signatures cover `message` only, not `proposalId`, path or `organization`. The EIP-712 envelope (above) binds all of them, the binary and a deadline.
 2. **Ordering of overlapping operations from one wallet.** Per-wallet FIFO, or path order with a guard so a DELETE never overtakes an earlier proposal under its subtree? (See the open gap above.)

@@ -2,15 +2,18 @@
 // handling (307/308 keep method and body, as the validators' leader redirect expects),
 // and failures reported as status 0 rather than thrown. Callers decide what UNKNOWN means.
 
+import { toMultipart } from '../tx.mjs';
 import { validatorAuthToken } from '../validator-auth.mjs';
 
 const REDIRECTS_PRESERVING_METHOD = new Set([307, 308]);
 
 export function createHttp({ authToken = validatorAuthToken(), fetchImpl = globalThis.fetch, timeoutMs = 3_000 } = {}) {
-  async function request(url, { form = null, headers = {}, maxRedirects = 3, method = 'GET', timeout = timeoutMs } = {}) {
-    const body = form ? new URLSearchParams(form).toString() : undefined;
+  // `file` ({bytes, filename, mimeType}) turns the form into multipart/form-data with the bytes as
+  // the `file` part; fetch sets the boundary, and re-reads the same FormData on a redirect.
+  async function request(url, { file = null, form = null, headers = {}, maxRedirects = 3, method = 'GET', timeout = timeoutMs } = {}) {
+    const body = file ? toMultipart(form ?? {}, file) : (form ? new URLSearchParams(form).toString() : undefined);
     const requestHeaders = { Accept: 'application/json', ...(authToken ? { Authorization: authToken } : {}), ...headers };
-    if (form) requestHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
+    if (form && !file) requestHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
     const hops = [];
     let target = url;
 
