@@ -203,7 +203,7 @@ export async function assertSurfaceParity({ http, run, target }, lastRound, lead
   const leaderMember = lastRound.nodes.find((node) => node.url === leaderUrl)?.aeron.memberId ?? null;
   assert({
     assertionId: 'ops-proxy.leader', evidence: 'samples.ndjson', expected: `OPS overview names member ${leaderMember ?? '?'} as LEADER`,
-    kind: opsKind, note: opsKind === 'diagnostic' ? 'known: edge-worker OPS leader detection (cross-lane issue)' : '',
+    kind: opsKind, note: opsKind === 'diagnostic' ? 'diagnostic here (the OPS proxy is optional); required in p0-observability-contract' : '',
     observed: ops.status === 200 ? `nodeId ${opsLeader?.nodeId} role ${opsLeader?.role}` : `http ${ops.status}`, scenarioId: 'P0-04',
     status: ops.status !== 200 || leaderMember === null ? STATUS.UNKNOWN : pass(opsLeader?.nodeId === leaderMember && String(opsLeader?.role).toUpperCase() === 'LEADER'),
   });
