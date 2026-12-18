@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -258,8 +258,8 @@ async function clusterTree(dir, env) {
   await mkdir(path.join(root, 'pids'), { recursive: true });
   await writeFile(path.join(root, 'cluster-keystore.properties'), 'walletAddress=0x00000000000000000000000000000000000000aa\n');
   const port = await freePort();
-  const start = (extra) => new Promise((resolve) => {
-    const child = spawn('bash', [path.join(tree, 'lifecycle/start-cluster.sh'), '--no-caffeinate', '--wait-seconds', '0'], {
+  const start = (extra, args = []) => new Promise((resolve) => {
+    const child = spawn('bash', [path.join(tree, 'lifecycle/start-cluster.sh'), '--no-caffeinate', '--wait-seconds', '0', ...args], {
       env: env({ AERON_CLUSTER_BASE_PORT: '47300', CLUSTER_RUNTIME_ROOT: root, OAK_BLOB_AWS_BUCKET: '', OAK_BLOB_BACKEND: '',
         OAK_VALIDATOR_HTTP_BASE_PORT: String(port), OPS_EDGE_WORKER_DIR: path.join(dir, 'no-edge-worker'), ...extra }),
     });
@@ -329,6 +329,9 @@ test('start-cluster.sh runs a read-only copy of the workspace jar, named by its 
     await mkdir(path.dirname(workspaceJar), { recursive: true });
     const revision = 'a'.repeat(40);
     writeJar(workspaceJar, revision, 'build 1');
+    // The checkout has moved on since that jar was built: provenance comes from the jar's manifest, not from HEAD.
+    git(path.join(dir, 'jackrabbit-oak'), 'init', '-q');
+    git(path.join(dir, 'jackrabbit-oak'), 'commit', '-q', '--allow-empty', '-m', 'later');
     const built = await readFile(workspaceJar);
     const sha = createHash('sha256').update(built).digest('hex');
 
@@ -350,6 +353,108 @@ test('start-cluster.sh runs a read-only copy of the workspace jar, named by its 
     const unstamped = path.join(root, 'jars', `oak-segment-consensus-${unstampedSha.slice(0, 12)}.jar`);
     assert.ok((await readFile(path.join(root, 'pids/cluster-launch.env'), 'utf8')).includes(`OAK_CONSENSUS_JAR=${unstamped}\n`));
     await assert.rejects(readFile(`${unstamped}.provenance`), 'an unstamped jar has no provenance to record');
+
+    writeJar(workspaceJar, 'unrecorded', 'build 3, built outside a git checkout');
+    const third = await start({ OAK_JAVA_HOME: jdk, OAK_CONSENSUS_JAR: '' });
+    assert.equal(third.code, 0, third.output);
+    const unrecordedSha = createHash('sha256').update(await readFile(workspaceJar)).digest('hex');
+    const unrecorded = path.join(root, 'jars', `oak-segment-consensus-${unrecordedSha.slice(0, 12)}.jar`);
+    assert.ok((await readFile(path.join(root, 'pids/cluster-launch.env'), 'utf8')).includes(`OAK_CONSENSUS_JAR=${unrecorded}\n`));
+    await assert.rejects(readFile(`${unrecorded}.provenance`), 'an unrecorded revision is not provenance');
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+// A jackrabbit-oak git checkout at <dir>/jackrabbit-oak (where start-cluster.sh's OAK_ROOT points in clusterTree)
+// and a stand-in mvn that "builds" the workspace jar stamped with the -Doak.source.* it was given. With
+// STUB_MVN_MOVE=1 it commits to the checkout while it runs, as a pull during a long build would. Returns the HEAD.
+const git = (cwd, ...args) => {
+  const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+async function checkoutWithStubMaven(dir) {
+  const checkout = path.join(dir, 'jackrabbit-oak');
+  await mkdir(checkout, { recursive: true });
+  await writeFile(path.join(checkout, '.gitignore'), 'oak-segment-consensus/target/\n');
+  git(checkout, 'init', '-q');
+  git(checkout, 'add', '.');
+  git(checkout, 'commit', '-q', '-m', 'start');
+  await executable(path.join(dir, 'mvn-bin/mvn'), `#!/bin/bash
+revision=unrecorded dirty=unknown
+for arg in "$@"; do
+  case "$arg" in -Doak.source.revision=*) revision="\${arg#*=}" ;; -Doak.source.dirty=*) dirty="\${arg#*=}" ;; esac
+done
+if [ "\${STUB_MVN_MOVE:-}" = "1" ]; then
+  git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m moved
+fi
+mkdir -p oak-segment-consensus/target
+python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\\r\\nOak-Source-Revision: %s\\r\\nOak-Source-Dirty: %s\\r\\n" % (sys.argv[2], sys.argv[3]))
+    z.writestr("org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class", "built")' \\
+  oak-segment-consensus/target/oak-segment-consensus.jar "$revision" "$dirty"
+`);
+  return { checkout, head: git(checkout, 'rev-parse', 'HEAD') };
+}
+
+test('start-cluster.sh --build refuses a jar whose checkout changed during the build, and stamps one that did not', { timeout: 60_000 }, async () => {
+  const { dir, env } = await fixture();
+  try {
+    const { jdk, root, services, start } = await clusterTree(dir, env);
+    const { checkout, head } = await checkoutWithStubMaven(dir);
+    const PATH = `${path.join(dir, 'mvn-bin')}:${env().PATH}`;
+
+    const moved = await start({ OAK_JAVA_HOME: jdk, OAK_CONSENSUS_JAR: '', PATH, STUB_MVN_MOVE: '1' }, ['--build']);
+    const after = git(checkout, 'rev-parse', 'HEAD');
+    assert.notEqual(after, head);
+    assert.equal(moved.code, 1, moved.output);
+    assert.ok(moved.output.includes(`jackrabbit-oak changed during the build (${head.slice(0, 10)} → ${after.slice(0, 10)})`), moved.output);
+    assert.match(moved.output, /rebuild from a quiet checkout/);
+    await assert.rejects(readdir(path.join(root, 'jars')), 'nothing was staged');
+    await assert.rejects(readFile(services), 'nothing was started');
+
+    const quiet = await start({ OAK_JAVA_HOME: jdk, OAK_CONSENSUS_JAR: '', PATH }, ['--build']);
+    assert.equal(quiet.code, 0, quiet.output);
+    const [staged] = (await readdir(path.join(root, 'jars'))).filter((name) => name.endsWith('.jar'));
+    assert.match(staged, new RegExp(`^oak-segment-consensus-${after.slice(0, 10)}-[0-9a-f]{12}\\.jar$`));
+    assert.equal((await readFile(path.join(root, 'jars', `${staged}.provenance`), 'utf8')).trim(), `source=${after} dirtyFiles=0`);
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test('start-cluster.sh keeps the launched, previous and recorded staged jars and prunes older ones, never other names', { timeout: 60_000 }, async () => {
+  const { dir, env } = await fixture();
+  try {
+    const { jdk, root, start } = await clusterTree(dir, env);
+    const jars = path.join(root, 'jars');
+    await mkdir(jars, { recursive: true });
+    const name = (n) => `oak-segment-consensus-${String(n).repeat(10)}-${String(n).repeat(12)}.jar`;
+    // Staged in order 1..4; 1 is still named by the launch record, 4 is the previous launch.
+    for (const n of [1, 2, 3, 4]) {
+      await writeFile(path.join(jars, name(n)), `jar ${n}`);
+      await writeFile(path.join(jars, `${name(n)}.provenance`), `source=${String(n).repeat(40)} dirtyFiles=0\n`);
+      const when = new Date(Date.UTC(2026, 0, n));
+      await utimes(path.join(jars, name(n)), when, when);
+    }
+    const others = ['oak-segment-consensus-abcdef1234.jar', 'oak-segment-consensus-0123456789ab.jar', 'my-build.jar'];
+    for (const other of others) await writeFile(path.join(jars, other), 'not staged by this naming');
+    await writeFile(path.join(root, 'pids/cluster-launch.env'), `OAK_CONSENSUS_JAR=${path.join(jars, name(1))}\n`);
+
+    const workspaceJar = path.join(dir, 'jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar');
+    await mkdir(path.dirname(workspaceJar), { recursive: true });
+    writeJar(workspaceJar, 'e'.repeat(40), 'current');
+    const sha = createHash('sha256').update(await readFile(workspaceJar)).digest('hex');
+    const current = `oak-segment-consensus-${'e'.repeat(10)}-${sha.slice(0, 12)}.jar`;
+
+    const result = await start({ OAK_JAVA_HOME: jdk, OAK_CONSENSUS_JAR: '' });
+    assert.equal(result.code, 0, result.output);
+    assert.deepEqual((await readdir(jars)).sort(), [current, `${current}.provenance`, name(1), `${name(1)}.provenance`,
+      name(4), `${name(4)}.provenance`, ...others].sort());
+    assert.match(result.output, new RegExp(`Removed older staged jar ${name(2)}`));
   } finally {
     await rm(dir, { force: true, recursive: true });
   }
