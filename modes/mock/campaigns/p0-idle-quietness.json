@@ -1,0 +1,8 @@
+{
+  "id": "p0-idle-quietness",
+  "title": "P0-05 idle quietness: a 30-minute write-free window with no election or process exit, queues at zero, no unexpected WARN/ERROR, bounded CPU, RSS and log growth",
+  "riskClass": "A",
+  "charter": ["P0-05"],
+  "scenario": "idle-quietness",
+  "params": { "idleSeconds": 1800, "healthSeconds": 5, "queueSeconds": 10, "resourcesSeconds": 30, "cpuIdleMaxPercent": 100, "rssSlopeMaxMiBPerHour": 128, "logBytesPerHourMax": 4194304 }
+}

@@ -180,9 +180,10 @@ test('campaign definitions are well-formed and name known scenarios', async () =
   assert.deepEqual(campaigns.map((campaign) => campaign.id).sort(), [
     'b7-backpressure', 'd1-admission-envelope', 'd5-crash-windows', 'f1-binary-convergence', 'f1-duplicate-proposal', 'f1-mixed-batch', 'f1-one-write', 'f1-redirect-and-deletes-under-fault',
     'o2-convergence', 'o2-immediate-post-commit-reads', 'o2-same-wallet-collision', 'o2-seeded-two-clients', 'o2-serialized-history',
-    'o2-settlement-label', 'o2-settlement-label-failover', 'p0-preflight', 'q4-mixed-payment-mode', 'q4-quorum-envelope',
-    'r6-empty-follower-bootstrap', 'r6-restart-graceful', 'r6-restart-hard', 'r6-snapshot-validation', 'r6-stale-follower-replay', 'r6-upgrade-existing-store', 'reconcile-accepted', 's3-follower-kill', 's3-follower-term', 's3-leader-kill', 's3-leader-term',
-    's3-registration-after-failover',
+    'o2-settlement-label', 'o2-settlement-label-failover', 'p0-idle-quietness', 'p0-observability-contract', 'p0-preflight', 'p8-low-rate-soak', 'p9-adversarial',
+    'q4-mixed-payment-mode', 'q4-quorum-envelope',
+    'r6-empty-follower-bootstrap', 'r6-restart-graceful', 'r6-restart-hard', 'r6-snapshot-validation', 'r6-stale-follower-replay', 'r6-upgrade-existing-store', 'reconcile-accepted', 's3-follower-kill',
+    's3-follower-pause', 's3-follower-pause-failstop', 's3-follower-term', 's3-leader-kill', 's3-leader-term', 's3-registration-after-failover', 's3-warm-failover-loop',
   ]);
   for (const campaign of campaigns) {
     assert.match(campaign.riskClass, /^[ABCD]$/);

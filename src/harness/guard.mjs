@@ -65,8 +65,9 @@ const parseBytes = (text) => {
 };
 
 // The real sampler: validator pids from their pid files, `ps` RSS and CPU, `df` free space under the
-// runtime root, `du` of the root (when asked), macOS `sysctl vm.swapusage`. Any value it cannot read is null.
-export async function sampleHostResources(target, { includeRootSize = false } = {}) {
+// runtime root, `du` of the root (when asked), macOS `sysctl vm.swapusage`, and each validator's open
+// file descriptors (`lsof -nP -p <pid>`, when asked: the soak's FD slope). Any value it cannot read is null.
+export async function sampleHostResources(target, { includeFds = false, includeRootSize = false } = {}) {
   const members = await Promise.all(target.nodes.map(async (node) => {
     let pid = null;
     try {
@@ -83,6 +84,13 @@ export async function sampleHostResources(target, { includeRootSize = false } = 
     return [pid, { cpuPercent: cpu, rssBytes: rss * 1024 }];
   }));
   for (const member of members) Object.assign(member, { alive: rows.has(member.pid), ...(rows.get(member.pid) ?? { cpuPercent: null, rssBytes: null }) });
+  if (includeFds) {
+    await Promise.all(members.map(async (member) => {
+      const lsof = member.alive ? await quiet('lsof', ['-nP', '-p', String(member.pid)], 30_000) : null;
+      const lines = lsof === null ? 0 : String(lsof).trim().split('\n').filter(Boolean).length;
+      member.fdCount = lines > 1 ? lines - 1 : null;
+    }));
+  }
   const df = await quiet('df', ['-k', target.runtimeRoot]);
   const dfLine = String(df ?? '').trim().split('\n').at(-1)?.trim().split(/\s+/);
   const diskFreeBytes = dfLine && Number.isFinite(Number(dfLine[3])) ? Number(dfLine[3]) * 1024 : null;

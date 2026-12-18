@@ -12,10 +12,11 @@ export function createHttp({ authToken = validatorAuthToken(), fetchImpl = globa
   // the `file` part; fetch sets the boundary, and re-reads the same FormData on a redirect.
   // `followRedirects: false` returns a 307/308 itself (status, `location`, body) so a caller can assert
   // the redirect contract (F1-03); `bytes: true` also returns the raw body as a Buffer (blob downloads).
+  // `body` sends a raw string or Buffer as is (P9 malformed requests); the caller sets its Content-Type.
   async function request(url, {
-    bytes = false, file = null, followRedirects = true, form = null, headers = {}, maxRedirects = 3, method = 'GET', timeout = timeoutMs,
+    body: rawBody, bytes = false, file = null, followRedirects = true, form = null, headers = {}, maxRedirects = 3, method = 'GET', timeout = timeoutMs,
   } = {}) {
-    const body = file ? toMultipart(form ?? {}, file) : (form ? new URLSearchParams(form).toString() : undefined);
+    const body = file ? toMultipart(form ?? {}, file) : (form ? new URLSearchParams(form).toString() : rawBody);
     const requestHeaders = { Accept: 'application/json', ...(authToken ? { Authorization: authToken } : {}), ...headers };
     if (form && !file) requestHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
     const hops = [];

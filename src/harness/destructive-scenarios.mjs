@@ -69,7 +69,7 @@ function guardThresholds(params, extra) {
 
 // Run `body` under the abort guard. A GuardAbort ends the body (no further mutation); paused members
 // are resumed (cleanup); the guard's verdict and its resource observation are required assertions.
-async function guarded(base, params, scenarioId, body, extra = {}) {
+export async function guarded(base, params, scenarioId, body, extra = {}) {
   const ctx = destructiveContext(base, params);
   const guard = startGuard({ http: ctx.http, run: ctx.run, sampleResources: base.resources, target: ctx.target, thresholds: guardThresholds(params, extra) });
   ctx.guard = guard;
@@ -103,7 +103,7 @@ async function guarded(base, params, scenarioId, body, extra = {}) {
   if (failure) throw failure;
 }
 
-async function pauseMember(ctx, scenarioId, label, id, mark) {
+export async function pauseMember(ctx, scenarioId, label, id, mark) {
   const result = await ctx.faults.member('pause', id);
   ctx.paused.add(id);
   const probe = await ctx.http.request(`${ctx.target.nodes[id].url}/health`, { timeout: 1_500 });
@@ -116,7 +116,7 @@ async function pauseMember(ctx, scenarioId, label, id, mark) {
   return ok;
 }
 
-async function resumeMember(ctx, scenarioId, label, id, mark) {
+export async function resumeMember(ctx, scenarioId, label, id, mark) {
   const result = await ctx.faults.member('resume', id);
   ctx.paused.delete(id);
   const started = Date.now();
@@ -754,7 +754,7 @@ export const DRAIN_GAUGES = Object.freeze([
 
 const COUNTERS = ['payloadOverloadRejectCount', 'backpressureTimeoutCount', 'backpressureReconciliationCount', 'totalFinalizedCountLifetime', 'totalRejectedCountLifetime'];
 
-async function queueSnapshots(ctx) {
+export async function queueSnapshots(ctx) {
   return Promise.all(ctx.target.nodes.map(async (node) => {
     const response = await ctx.http.request(`${node.url}/v1/ops/snapshots/queue`);
     return { data: response.status === 200 ? (response.json?.data ?? null) : null, id: node.id, status: response.status };

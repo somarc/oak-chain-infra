@@ -137,13 +137,13 @@ function expectedValues({ id, message, organization, signer }) {
 
 // Send one proposal and record it; does not wait for its outcome (settle() does). A transport failure
 // (status 0) may or may not have reached the leader, so it is recorded as accepted with outcome UNKNOWN.
-async function submitOp(ctx, { client, contentPath, form, kind, label, leaderUrl, message, organization, signer }) {
+async function submitOp(ctx, { client, contentPath, file = null, form, kind, label, leaderUrl, message, organization, signer }) {
   const { http, run, target } = ctx;
   const invokedAt = ctx.clock();
   let row;
   if (form) {
     row = await submitForm(http, target, run, {
-      endpoint: kind === 'write' ? WRITE : DELETE, form, kind, leaderUrl,
+      endpoint: kind === 'write' ? WRITE : DELETE, file, form, kind, leaderUrl,
       record: kind === 'write' ? { case: label, message: form.message, organization: form.organization } : { case: label, storagePath: contentPath },
     });
   } else if (kind === 'write') {
@@ -701,4 +701,4 @@ export const SCENARIOS = Object.freeze({
 });
 
 // History collection and judging, shared with the destructive (class D) scenarios.
-export { allCommittedStatus, context as historyContext, judge, outcomeCounts, registerAll, runOp, settle, submitOp };
+export { allCommittedStatus, context as historyContext, finishWithDigest, judge, outcomeCounts, registerAll, runOp, settle, submitOp };

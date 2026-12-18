@@ -1,0 +1,14 @@
+{
+  "id": "p8-low-rate-soak",
+  "title": "P8 low-rate soak: one client, one write every 5-15 s, up to 2,000 writes or 4 hours, at most 1% small binaries, one namespace, GC disabled; every operation reconciled, digests every 15 min, queues drained, slopes bounded; abortable and resumable",
+  "riskClass": "B",
+  "charter": ["P8"],
+  "scenario": "low-rate-soak",
+  "optionalInputs": { "resume": "OAK_SOAK_RESUME" },
+  "params": {
+    "durationSeconds": 14400, "maxWrites": 2000, "minIntervalSeconds": 5, "maxIntervalSeconds": 15, "binaryPercent": 1, "binaryBytes": 64,
+    "healthSeconds": 5, "queueSeconds": 10, "resourcesSeconds": 30, "fdSeconds": 300, "digestSeconds": 900, "drainSeconds": 1800,
+    "slopeWarmupSeconds": 1800, "rssSlopeMaxMiBPerHour": 128, "fdSlopeMaxPerHour": 5, "requireGcDisabled": true,
+    "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180, "pollMs": 250, "guard": { "processDeath": true }
+  }
+}

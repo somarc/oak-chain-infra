@@ -1,0 +1,8 @@
+{
+  "id": "s3-follower-pause-failstop",
+  "title": "S3-03 variant: a follower paused past Aeron's 10 s service interval fail-stops cleanly on SIGCONT, is restarted as a supervisor would, and catches up to the identical digest with no duplicate effect",
+  "riskClass": "C",
+  "charter": ["S3-03"],
+  "scenario": "follower-pause",
+  "params": { "expectFailStop": true, "writesBefore": 2, "writes": 3, "pauseSeconds": 15, "failStopSeconds": 60, "catchUpSeconds": 180, "drainSeconds": 90, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180, "pollMs": 250 }
+}
