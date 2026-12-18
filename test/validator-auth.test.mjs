@@ -143,9 +143,11 @@ test('start-cluster.sh hands every validator the token and records only its sour
   await mkdir(path.join(root, 'pids'), { recursive: true });
   await writeFile(path.join(root, 'cluster-keystore.properties'), 'walletAddress=0x00000000000000000000000000000000000000aa\n');
   const port = await freePort();
+  const jar = path.join(dir, 'oak-segment-consensus.jar');
+  await writeFile(jar, 'jar bytes org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class');
   const env = {
     PATH: process.env.PATH, HOME: dir, CLUSTER_RUNTIME_ROOT: root, OAK_VALIDATOR_HTTP_BASE_PORT: String(port), AERON_CLUSTER_BASE_PORT: '47100',
-    OPS_EDGE_WORKER_DIR: edgeWorker, OPS_PROXY_PORT: String(port + 50),
+    OAK_CONSENSUS_JAR: jar, OPS_EDGE_WORKER_DIR: edgeWorker, OPS_PROXY_PORT: String(port + 50),
   };
   const start = (extra = {}) => runAsync([path.join(tree, 'lifecycle/start-cluster.sh'), '--no-caffeinate', '--no-watchdog', '--no-load-observer', '--wait-seconds', '0'], { ...env, ...extra });
 

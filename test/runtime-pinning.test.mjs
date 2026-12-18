@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -235,38 +236,45 @@ test('start-services.sh starts only what is asked and rejects unknown options', 
   assert.match(bad.stderr, /Unknown option: --everything/);
 });
 
+// A copy of the lifecycle scripts whose members and services are stand-ins, a JDK that reports its own home and a
+// runtime root with a cluster wallet. start(extra) runs start-cluster.sh there and resolves { code, output }.
+async function clusterTree(dir, env) {
+  const tree = path.join(dir, 'tree/modes/mock/validators');
+  for (const sub of ['lifecycle', 'debug', 'monitoring']) {
+    await cp(path.join(repoRoot, 'modes/mock/validators', sub), path.join(tree, sub), { recursive: true });
+  }
+  // start-cluster.sh checks EXTRA_JAVA_OPTS with the repo's validator config writer (../../../../src from lifecycle/).
+  await mkdir(path.join(dir, 'tree/src'), { recursive: true });
+  await cp(path.join(repoRoot, 'src/validator-config.mjs'), path.join(dir, 'tree/src/validator-config.mjs'));
+  await executable(path.join(tree, 'debug/run-validator-node.sh'), '#!/bin/bash\nexit 0\n');
+  const services = path.join(dir, 'services.txt');
+  await executable(path.join(tree, 'lifecycle/start-services.sh'),
+    `#!/bin/bash\necho "$CLUSTER_RUNTIME_ROOT|$PID_DIR|$LOG_DIR|$*" > "${services}"\n`);
+  // A JDK whose java reports its own java.home, as start-cluster.sh reads it.
+  const jdk = path.join(dir, 'jdk-resolvable');
+  await executable(path.join(jdk, 'bin/java'), `#!/bin/bash\necho "    java.home = ${jdk}" >&2\n`);
+  await writeFile(path.join(jdk, 'release'), 'JAVA_VERSION="27.0.1.1"\n');
+  const root = path.join(dir, 'root');
+  await mkdir(path.join(root, 'pids'), { recursive: true });
+  await writeFile(path.join(root, 'cluster-keystore.properties'), 'walletAddress=0x00000000000000000000000000000000000000aa\n');
+  const port = await freePort();
+  const start = (extra) => new Promise((resolve) => {
+    const child = spawn('bash', [path.join(tree, 'lifecycle/start-cluster.sh'), '--no-caffeinate', '--wait-seconds', '0'], {
+      env: env({ AERON_CLUSTER_BASE_PORT: '47300', CLUSTER_RUNTIME_ROOT: root, OAK_BLOB_AWS_BUCKET: '', OAK_BLOB_BACKEND: '',
+        OAK_VALIDATOR_HTTP_BASE_PORT: String(port), OPS_EDGE_WORKER_DIR: path.join(dir, 'no-edge-worker'), ...extra }),
+    });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    child.on('close', (code) => resolve({ code, output }));
+  });
+  return { jdk, root, services, start };
+}
+
 test('start-cluster.sh records the JDK, refuses a bad one, and starts the services under its own runtime root', { timeout: 60_000 }, async () => {
   const { dir, env } = await fixture();
   try {
-    const tree = path.join(dir, 'tree/modes/mock/validators');
-    for (const sub of ['lifecycle', 'debug', 'monitoring']) {
-      await cp(path.join(repoRoot, 'modes/mock/validators', sub), path.join(tree, sub), { recursive: true });
-    }
-    // start-cluster.sh checks EXTRA_JAVA_OPTS with the repo's validator config writer (../../../../src from lifecycle/).
-    await mkdir(path.join(dir, 'tree/src'), { recursive: true });
-    await cp(path.join(repoRoot, 'src/validator-config.mjs'), path.join(dir, 'tree/src/validator-config.mjs'));
-    await executable(path.join(tree, 'debug/run-validator-node.sh'), '#!/bin/bash\nexit 0\n');
-    const services = path.join(dir, 'services.txt');
-    await executable(path.join(tree, 'lifecycle/start-services.sh'),
-      `#!/bin/bash\necho "$CLUSTER_RUNTIME_ROOT|$PID_DIR|$LOG_DIR|$*" > "${services}"\n`);
-    // A JDK whose java reports its own java.home, as start-cluster.sh reads it.
-    const jdk = path.join(dir, 'jdk-resolvable');
-    await executable(path.join(jdk, 'bin/java'), `#!/bin/bash\necho "    java.home = ${jdk}" >&2\n`);
-    await writeFile(path.join(jdk, 'release'), 'JAVA_VERSION="27.0.1.1"\n');
-    const root = path.join(dir, 'root');
-    await mkdir(path.join(root, 'pids'), { recursive: true });
-    await writeFile(path.join(root, 'cluster-keystore.properties'), 'walletAddress=0x00000000000000000000000000000000000000aa\n');
-    const port = await freePort();
-    const start = (extra) => new Promise((resolve) => {
-      const child = spawn('bash', [path.join(tree, 'lifecycle/start-cluster.sh'), '--no-caffeinate', '--wait-seconds', '0'], {
-        env: env({ AERON_CLUSTER_BASE_PORT: '47300', CLUSTER_RUNTIME_ROOT: root, OAK_BLOB_AWS_BUCKET: '', OAK_BLOB_BACKEND: '',
-          OAK_VALIDATOR_HTTP_BASE_PORT: String(port), OPS_EDGE_WORKER_DIR: path.join(dir, 'no-edge-worker'), ...extra }),
-      });
-      let output = '';
-      child.stdout.on('data', (chunk) => { output += chunk; });
-      child.stderr.on('data', (chunk) => { output += chunk; });
-      child.on('close', (code) => resolve({ code, output }));
-    });
+    const { jdk, root, services, start } = await clusterTree(dir, env);
 
     const bad = await start({ OAK_JAVA_HOME: path.join(dir, 'missing-jdk') });
     assert.equal(bad.code, 1, bad.output);
@@ -297,6 +305,51 @@ test('start-cluster.sh records the JDK, refuses a bad one, and starts the servic
     }
     assert.equal((await readFile(services, 'utf8')).trim(), `${root}|${root}/pids|${root}/logs|--no-caffeinate`,
       'the services watch this runtime root, not ~/oak-chain');
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+// A jar-shaped zip: the class start-cluster.sh looks for, and a manifest stamped like a --build jar unless revision is null.
+function writeJar(file, revision, extra = '') {
+  const manifest = revision ? `Manifest-Version: 1.0\r\nOak-Source-Revision: ${revision}\r\nOak-Source-Dirty: false\r\n` : 'Manifest-Version: 1.0\r\n';
+  const result = spawnSync('python3', ['-c', `import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('META-INF/MANIFEST.MF', sys.argv[2])
+    z.writestr('org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class', sys.argv[3])`, file, manifest, extra],
+  { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+test('start-cluster.sh runs a read-only copy of the workspace jar, named by its source and content, never the jar itself', { timeout: 60_000 }, async () => {
+  const { dir, env } = await fixture();
+  try {
+    const { jdk, root, start } = await clusterTree(dir, env);
+    const workspaceJar = path.join(dir, 'jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar');
+    await mkdir(path.dirname(workspaceJar), { recursive: true });
+    const revision = 'a'.repeat(40);
+    writeJar(workspaceJar, revision, 'build 1');
+    const built = await readFile(workspaceJar);
+    const sha = createHash('sha256').update(built).digest('hex');
+
+    const first = await start({ OAK_JAVA_HOME: jdk, OAK_CONSENSUS_JAR: '' });
+    assert.equal(first.code, 0, first.output);
+    const staged = path.join(root, 'jars', `oak-segment-consensus-${revision.slice(0, 10)}-${sha.slice(0, 12)}.jar`);
+    const record = (await readFile(path.join(root, 'pids/cluster-launch.env'), 'utf8')).split('\n');
+    assert.ok(record.includes(`OAK_CONSENSUS_JAR=${staged}`), record.join('\n'));
+    assert.ok(record.includes(`OAK_CONSENSUS_JAR_SHA256=${sha}`), record.join('\n'));
+    assert.deepEqual(await readFile(staged), built);
+    assert.equal((await stat(staged)).mode & 0o777, 0o444, 'members run a read-only copy');
+    assert.equal((await readFile(`${staged}.provenance`, 'utf8')).trim(), `source=${revision} dirtyFiles=0`);
+
+    writeJar(workspaceJar, null, 'build 2, unstamped');
+    assert.deepEqual(await readFile(staged), built, 'a later build does not change the jar members were started with');
+    const second = await start({ OAK_JAVA_HOME: jdk, OAK_CONSENSUS_JAR: '' });
+    assert.equal(second.code, 0, second.output);
+    const unstampedSha = createHash('sha256').update(await readFile(workspaceJar)).digest('hex');
+    const unstamped = path.join(root, 'jars', `oak-segment-consensus-${unstampedSha.slice(0, 12)}.jar`);
+    assert.ok((await readFile(path.join(root, 'pids/cluster-launch.env'), 'utf8')).includes(`OAK_CONSENSUS_JAR=${unstamped}\n`));
+    await assert.rejects(readFile(`${unstamped}.provenance`), 'an unstamped jar has no provenance to record');
   } finally {
     await rm(dir, { force: true, recursive: true });
   }

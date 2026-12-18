@@ -118,7 +118,8 @@ Environment:
   OAK_CONSENSUS_MAX_PENDING_MESSAGES    Backpressure pending cap
   OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS Backpressure timeout ms
   OAK_RATE_LIMIT_ENABLED                true|false HTTP rate limiting (default false in mock mode).
-  OAK_CONSENSUS_JAR                     Absolute path of the consensus jar every member runs (default: workspace search).
+  OAK_CONSENSUS_JAR                     Absolute path of the consensus jar every member runs (default: the workspace jar,
+                                        copied read-only to <root>/jars and pinned).
   OAK_JAVA_HOME                         JDK every member runs (default: the java on PATH); recorded, so member restarts reuse it.
   OAK_CONSENSUS_INGRESS_AUTH            off (default) or ml-dsa-65: Aeron ingress admits only members proving their ML-DSA-65
                                         identity; missing identities and the trusted keys file are created from the jar.
@@ -685,6 +686,37 @@ launch_jar="${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/
 if [ -f "$launch_jar" ] && ! grep -aqF 'org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class' "$launch_jar"; then
   echo "❌ $launch_jar predates validator configuration files: members would ignore --config."
   echo "   Start with --build (the mock console's [b] build), or set OAK_CONSENSUS_JAR to a jar built since."
+  exit 1
+fi
+
+# Members never run the workspace jar itself: a later build would replace it under them, and the launch record
+# could not name what they run. Without OAK_CONSENSUS_JAR, the jar is copied read-only to <root>/jars, named by the
+# source revision in its manifest (when stamped) and its content, and pinned like OAK_CONSENSUS_JAR. A stamped jar
+# also gets <jar>.provenance, which names the commit it was built from (harness provenance).
+stage_workspace_jar() {
+  local jar="$1" manifest revision dirty sha staged
+  if [ ! -f "$jar" ]; then
+    echo "❌ No consensus jar at $jar: start with --build, or set OAK_CONSENSUS_JAR."
+    return 1
+  fi
+  manifest="$(unzip -p "$jar" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r')"
+  revision="$(printf '%s\n' "$manifest" | awk -F': ' '$1 == "Oak-Source-Revision" { print $2 }')"
+  dirty="$(printf '%s\n' "$manifest" | awk -F': ' '$1 == "Oak-Source-Dirty" { print $2 }')"
+  [[ "$revision" =~ ^[0-9a-f]{7,40}$ ]] || revision=""
+  sha="$( (shasum -a 256 "$jar" 2>/dev/null || sha256sum "$jar") | awk '{print $1}')"
+  staged="$CLUSTER_RUNTIME_ROOT/jars/oak-segment-consensus-${revision:+${revision:0:10}-}${sha:0:12}.jar"
+  if [ ! -f "$staged" ]; then
+    mkdir -p "$CLUSTER_RUNTIME_ROOT/jars" && cp "$jar" "$staged.tmp" && chmod 0444 "$staged.tmp" \
+      && mv "$staged.tmp" "$staged" || return 1
+  fi
+  if [ -n "$revision" ]; then
+    printf 'source=%s dirtyFiles=%s\n' "$revision" "$([ "$dirty" = "false" ] && echo 0 || echo unknown)" > "$staged.provenance"
+  fi
+  export OAK_CONSENSUS_JAR="$staged"
+  export OAK_CONSENSUS_JAR_SHA256="$sha"
+  echo "• Consensus JAR: $jar staged as $staged (sha256 $sha${revision:+, source ${revision:0:10}}$([ "$dirty" = "true" ] && echo ', uncommitted changes'))"
+}
+if [ -z "${OAK_CONSENSUS_JAR:-}" ] && ! stage_workspace_jar "$launch_jar"; then
   exit 1
 fi
 
