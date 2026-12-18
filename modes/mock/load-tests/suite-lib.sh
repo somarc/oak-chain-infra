@@ -33,7 +33,7 @@ init_binary_files() {
     local candidates=(
         "${workspace_root}/oak-chain-infra/fixtures/binaries/do-it-live.jpeg"
         "${workspace_root}/oak-chain-infra/fixtures/binaries/rickrubin.jpeg"
-        "${workspace_root}/oak-chain-docs/public/oak-chain-logo.jpeg"
+        "${workspace_root}/oak-chain-infra/fixtures/binaries/oak-chain-logo.jpeg"
     )
     BINARY_FILES=()
     for path in "${candidates[@]}"; do
