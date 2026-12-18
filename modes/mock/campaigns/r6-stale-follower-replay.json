@@ -1,0 +1,8 @@
+{
+  "id": "r6-stale-follower-replay",
+  "title": "R6-03 stale follower replay: a follower stopped while 12 writes and 3 deletes commit catches up after its restart to the identical state, with no duplicate effect",
+  "riskClass": "D",
+  "charter": ["R6-03"],
+  "scenario": "stale-follower-replay",
+  "params": { "mode": "term", "writes": 12, "deletes": 3, "catchUpSeconds": 180, "terminalSeconds": 90, "convergenceSeconds": 180, "recoverySeconds": 180, "pollMs": 250 }
+}

@@ -1,0 +1,6 @@
+{
+  "id": "observability",
+  "title": "Observability (charter P0-03..P0-05, Track K): preflight, the full observability contract, idle quietness",
+  "description": "Class A only (read-only), on a settled cluster: no --allow-class needed. p0-idle-quietness watches a 30-minute write-free window (--idle-seconds shortens it; the report notes the shortened window).",
+  "campaigns": ["p0-preflight", "p0-observability-contract", "p0-idle-quietness"]
+}

@@ -4,13 +4,13 @@
 
 import { normalizeNodeUrl } from './http.mjs';
 
-function parseMetric(text, name) {
+export function parseMetric(text, name) {
   const pattern = new RegExp(`^${name}(?:\\{[^}]*\\})?\\s+([-+0-9.eE]+)\\s*$`, 'm');
   const match = pattern.exec(String(text ?? ''));
   return match ? Number(match[1]) : null;
 }
 
-async function sampleNode(http, node) {
+async function sampleNode(http, node, { raw = false } = {}) {
   const [health, consensus, clusterState, metrics] = await Promise.all([
     http.request(`${node.url}/health`),
     http.request(`${node.url}/v1/consensus/status`),
@@ -49,13 +49,15 @@ async function sampleNode(http, node) {
       reachable: parseMetric(metrics.text, 'oak_validators_reachable'),
       status: metrics.status,
     },
+    // raw: the bodies themselves, for the full observability contract (p0-observability-contract).
+    ...(raw ? { raw: { aeron: clusterState.json, consensus: consensus.json, health: health.json, metricsText: metrics.status === 200 ? metrics.text : null } } : {}),
     url: node.url,
   };
 }
 
-export async function sampleCluster(http, target) {
+export async function sampleCluster(http, target, { raw = false } = {}) {
   const at = new Date().toISOString();
-  const nodes = await Promise.all(target.nodes.map((node) => sampleNode(http, node)));
+  const nodes = await Promise.all(target.nodes.map((node) => sampleNode(http, node, { raw })));
   return { at, nodes };
 }
 
@@ -63,7 +65,14 @@ export function leadersIn(sample) {
   return sample.nodes.filter((node) => String(node.health.role).toUpperCase() === 'LEADER');
 }
 
-export async function findLeader(http, target) {
+// A hinted member that still answers LEADER is the leader; otherwise every member is asked and exactly
+// one must answer LEADER. Pollers pass the last leader so a paused member's 2 s health timeout is paid
+// once, not on every poll (S3-03 measured the harness, not the commit, before this).
+export async function findLeader(http, target, hint = null) {
+  if (hint) {
+    const response = await http.request(`${hint.url}/health`, { timeout: 2_000 });
+    if (String(response.json?.currentRole ?? '').toUpperCase() === 'LEADER') return hint;
+  }
   const answers = await Promise.all(target.nodes.map(async (node) => {
     const response = await http.request(`${node.url}/health`, { timeout: 2_000 });
     return { node, role: String(response.json?.currentRole ?? '').toUpperCase() };

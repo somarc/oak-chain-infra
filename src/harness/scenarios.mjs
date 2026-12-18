@@ -142,34 +142,8 @@ export async function preflight({ http, manifest, run, target }, params) {
     status: knownPositions.length === positions.length ? pass(new Set(knownPositions).size === 1) : STATUS.UNKNOWN,
   });
 
-  // P0-04 observability contract
-  const roleMismatch = lastRound.nodes.filter((node) => !(node.health.role && node.health.role === node.consensus.role && node.consensus.role === node.aeron.role));
-  run.assert({
-    assertionId: 'role-surfaces', evidence: 'samples.ndjson', expected: 'role identical on /health, /v1/consensus/status and /v1/aeron/cluster-state',
-    observed: lastRound.nodes.map((node) => `${node.id}:${node.health.role}/${node.consensus.role}/${node.aeron.role}`).join(' '),
-    scenarioId: 'P0-04', status: pass(roleMismatch.length === 0),
-  });
-  const leaderMetricOk = lastRound.nodes.every((node) => node.metrics.isLeader === (String(node.health.role).toUpperCase() === 'LEADER' ? 1 : 0));
-  run.assert({
-    assertionId: 'prometheus.is-leader', evidence: 'samples.ndjson', expected: 'oak_consensus_is_leader matches API role on every node',
-    observed: lastRound.nodes.map((node) => `${node.id}:${node.metrics.isLeader}`).join(' '), scenarioId: 'P0-04',
-    status: lastRound.nodes.some((node) => node.metrics.isLeader === null) ? STATUS.UNKNOWN : pass(leaderMetricOk),
-  });
-  const reachableMetricOk = lastRound.nodes.every((node) => node.metrics.reachable === node.health.reachableCount);
-  run.assert({
-    assertionId: 'prometheus.reachable', evidence: 'samples.ndjson', expected: 'oak_validators_reachable equals API reachableCount on every node',
-    observed: lastRound.nodes.map((node) => `${node.id}:${node.metrics.reachable}/${node.health.reachableCount}`).join(' '), scenarioId: 'P0-04',
-    status: lastRound.nodes.some((node) => node.metrics.reachable === null) ? STATUS.UNKNOWN : pass(reachableMetricOk),
-  });
-  const ops = await http.request(`http://127.0.0.1:${target.opsPort}/ops/v1/overview`);
-  const opsLeader = ops.json?.data?.leader ?? ops.json?.leader ?? null;
-  const leaderMember = lastRound.nodes.find((node) => node.url === leaderUrl)?.aeron.memberId ?? null;
-  run.assert({
-    assertionId: 'ops-proxy.leader', evidence: 'samples.ndjson', expected: `OPS overview names member ${leaderMember ?? '?'} as LEADER`,
-    kind: 'diagnostic', note: 'known: edge-worker OPS leader detection (cross-lane issue)',
-    observed: ops.status === 200 ? `nodeId ${opsLeader?.nodeId} role ${opsLeader?.role}` : `http ${ops.status}`, scenarioId: 'P0-04',
-    status: ops.status !== 200 || leaderMember === null ? STATUS.UNKNOWN : pass(opsLeader?.nodeId === leaderMember && String(opsLeader?.role).toUpperCase() === 'LEADER'),
-  });
+  // P0-04 observability contract (surface parity; the full contract is p0-observability-contract)
+  await assertSurfaceParity({ http, run, target }, lastRound, leaderUrl, { opsKind: 'diagnostic' });
 
   // P0-05 idle quietness (abbreviated window)
   const idleSeconds = Number(params.idleSeconds ?? 0);
@@ -197,6 +171,43 @@ export async function preflight({ http, manifest, run, target }, params) {
     run.assert({ assertionId: 'leader-stable', expected: 'no leadership change', note, observed: [...leaderSeen].join(' → '), scenarioId: 'P0-05', status: pass(leaderSeen.size === 1 && !leaderSeen.has('none')) });
     run.assert({ assertionId: 'queue-baseline', expected: 'leader pendingCount stays 0', kind: 'diagnostic', note, observed: [...pending].join(','), scenarioId: 'P0-05', status: pass(pending.size === 1 && pending.has(0)) });
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// P0-04 surface parity, shared by p0-preflight (OPS as a diagnostic) and p0-observability-contract
+// (OPS required unless the campaign classifies it as a known contradiction): role on /health, consensus
+// and Aeron; Prometheus is-leader and reachable against the API; the OPS overview's leader.
+// `assert(row)` defaults to run.assert; the full contract passes its own to apply its classification.
+
+export async function assertSurfaceParity({ http, run, target }, lastRound, leaderUrl, { assert = (row) => run.assert(row), opsKind = 'diagnostic' } = {}) {
+  const roleMismatch = lastRound.nodes.filter((node) => !(node.health.role && node.health.role === node.consensus.role && node.consensus.role === node.aeron.role));
+  assert({
+    assertionId: 'role-surfaces', evidence: 'samples.ndjson', expected: 'role identical on /health, /v1/consensus/status and /v1/aeron/cluster-state',
+    observed: lastRound.nodes.map((node) => `${node.id}:${node.health.role}/${node.consensus.role}/${node.aeron.role}`).join(' '),
+    scenarioId: 'P0-04', status: pass(roleMismatch.length === 0),
+  });
+  const leaderMetricOk = lastRound.nodes.every((node) => node.metrics.isLeader === (String(node.health.role).toUpperCase() === 'LEADER' ? 1 : 0));
+  assert({
+    assertionId: 'prometheus.is-leader', evidence: 'samples.ndjson', expected: 'oak_consensus_is_leader matches API role on every node',
+    observed: lastRound.nodes.map((node) => `${node.id}:${node.metrics.isLeader}`).join(' '), scenarioId: 'P0-04',
+    status: lastRound.nodes.some((node) => node.metrics.isLeader === null) ? STATUS.UNKNOWN : pass(leaderMetricOk),
+  });
+  const reachableMetricOk = lastRound.nodes.every((node) => node.metrics.reachable === node.health.reachableCount);
+  assert({
+    assertionId: 'prometheus.reachable', evidence: 'samples.ndjson', expected: 'oak_validators_reachable equals API reachableCount on every node',
+    observed: lastRound.nodes.map((node) => `${node.id}:${node.metrics.reachable}/${node.health.reachableCount}`).join(' '), scenarioId: 'P0-04',
+    status: lastRound.nodes.some((node) => node.metrics.reachable === null) ? STATUS.UNKNOWN : pass(reachableMetricOk),
+  });
+  const ops = await http.request(`http://127.0.0.1:${target.opsPort}/ops/v1/overview`);
+  const opsLeader = ops.json?.data?.leader ?? ops.json?.leader ?? null;
+  const leaderMember = lastRound.nodes.find((node) => node.url === leaderUrl)?.aeron.memberId ?? null;
+  assert({
+    assertionId: 'ops-proxy.leader', evidence: 'samples.ndjson', expected: `OPS overview names member ${leaderMember ?? '?'} as LEADER`,
+    kind: opsKind, note: opsKind === 'diagnostic' ? 'diagnostic here (the OPS proxy is optional); required in p0-observability-contract' : '',
+    observed: ops.status === 200 ? `nodeId ${opsLeader?.nodeId} role ${opsLeader?.role}` : `http ${ops.status}`, scenarioId: 'P0-04',
+    status: ops.status !== 200 || leaderMember === null ? STATUS.UNKNOWN : pass(opsLeader?.nodeId === leaderMember && String(opsLeader?.role).toUpperCase() === 'LEADER'),
+  });
+  return { ops };
 }
 
 // ---------------------------------------------------------------------------------------

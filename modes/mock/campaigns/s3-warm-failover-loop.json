@@ -1,0 +1,8 @@
+{
+  "id": "s3-warm-failover-loop",
+  "title": "S3-06 warm failover loop: 3 consecutive leader TERMs with writes through each new leader; one leader after each, no reconnect loop, every committed write present exactly once after every cycle, identical digest at the end; failover times recorded",
+  "riskClass": "C",
+  "charter": ["S3-06"],
+  "scenario": "warm-failover-loop",
+  "params": { "cycles": 3, "writesBefore": 2, "writesPerCycle": 2, "mode": "term", "ingressStableSeconds": 5, "electionSeconds": 90, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180, "pollMs": 250 }
+}

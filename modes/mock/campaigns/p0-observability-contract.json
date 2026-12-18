@@ -1,0 +1,8 @@
+{
+  "id": "p0-observability-contract",
+  "title": "P0-04 observability contract: health, consensus, Aeron, ops snapshots, OPS, Prometheus, config, logs, process and filesystem agree; lag explicit, term hydrated, head never a placeholder, rate-limit source, TAR byte gauge, Beacon local-clock; a missing sample fails",
+  "riskClass": "A",
+  "charter": ["P0-04"],
+  "scenario": "observability-contract",
+  "params": { "rounds": 3, "roundIntervalSeconds": 1, "opsParity": "required", "demote": [] }
+}

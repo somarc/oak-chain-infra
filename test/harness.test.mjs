@@ -155,7 +155,8 @@ test('risk classes: writes need explicit approval, the legacy root needs a secon
   assert.throws(() => authorizeRiskClass(disposable, 'C', {}), /--allow-class C/);
   assert.deepEqual(authorizeRiskClass(disposable, 'C', { 'allow-class': 'B,C' }), ['class C']);
   assert.throws(() => authorizeRiskClass(legacy, 'C', { 'allow-class': 'C', 'allow-live-root': true }), /never runs on the long-lived legacy root/);
-  assert.throws(() => authorizeRiskClass(disposable, 'D', { 'allow-class': 'D' }), /not available/);
+  assert.throws(() => authorizeRiskClass(disposable, 'D', { 'allow-class': 'D' }), /runs only on a disposable runtime root/);
+  assert.throws(() => authorizeRiskClass(legacy, 'D', { 'allow-class': 'D', 'allow-live-root': true }), /legacy root/);
 });
 
 test('http client follows 307 keeping method and body, and reports transport failure as status 0', async () => {
@@ -177,13 +178,15 @@ test('http client follows 307 keeping method and body, and reports transport fai
 test('campaign definitions are well-formed and name known scenarios', async () => {
   const campaigns = await listCampaigns(repoRoot);
   assert.deepEqual(campaigns.map((campaign) => campaign.id).sort(), [
-    'd1-admission-envelope', 'f1-binary-convergence', 'f1-duplicate-proposal', 'f1-mixed-batch', 'f1-one-write', 'f1-redirect-and-deletes-under-fault',
-    'o2-convergence', 'o2-settlement-label', 'o2-settlement-label-failover', 'p0-preflight', 'q4-mixed-payment-mode', 'q4-quorum-envelope',
-    'r6-restart-graceful', 'r6-restart-hard', 'r6-upgrade-existing-store', 'reconcile-accepted', 's3-follower-kill', 's3-follower-term', 's3-leader-kill', 's3-leader-term',
-    's3-registration-after-failover',
+    'b7-backpressure', 'd1-admission-envelope', 'd5-crash-windows', 'f1-binary-convergence', 'f1-duplicate-proposal', 'f1-mixed-batch', 'f1-one-write', 'f1-redirect-and-deletes-under-fault',
+    'o2-convergence', 'o2-immediate-post-commit-reads', 'o2-same-wallet-collision', 'o2-seeded-two-clients', 'o2-serialized-history',
+    'o2-settlement-label', 'o2-settlement-label-failover', 'p0-idle-quietness', 'p0-observability-contract', 'p0-preflight', 'p8-low-rate-soak', 'p9-adversarial',
+    'q4-mixed-payment-mode', 'q4-quorum-envelope',
+    'r6-empty-follower-bootstrap', 'r6-restart-graceful', 'r6-restart-hard', 'r6-snapshot-validation', 'r6-stale-follower-replay', 'r6-upgrade-existing-store', 'reconcile-accepted', 's3-follower-kill',
+    's3-follower-pause', 's3-follower-pause-failstop', 's3-follower-term', 's3-leader-kill', 's3-leader-term', 's3-registration-after-failover', 's3-warm-failover-loop',
   ]);
   for (const campaign of campaigns) {
-    assert.match(campaign.riskClass, /^[ABC]$/);
+    assert.match(campaign.riskClass, /^[ABCD]$/);
     assert.ok(campaign.charter.length > 0);
     await loadCampaign(repoRoot, campaign.id); // names a known scenario
   }

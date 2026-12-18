@@ -121,7 +121,7 @@ const MEMBERSHIP_KEYS = [
 ];
 
 // The validator settings start-cluster.sh records (OAK_LAUNCH_CONFIG_KEYS in lifecycle/lib/launch-record.sh):
-// admission, sharding, federation and GC. member.sh refuses a restart whose environment sets one differently.
+// admission, sharding, federation, GC, queue limits, durability and Aeron snapshots. member.sh refuses a restart whose environment sets one differently.
 export const RECORDED_CONFIG_KEYS = Object.freeze([
   'OAK_ADMISSION_ENVELOPE',
   'OAK_SHARDING_LOCAL_PREFIXES', 'OAK_SHARDING_REMOTE_ROUTES',
@@ -129,6 +129,8 @@ export const RECORDED_CONFIG_KEYS = Object.freeze([
   'OAK_GC_ENABLED', 'OAK_GC_TAIL_INTERVAL_MS', 'OAK_GC_FULL_INTERVAL_MS', 'OAK_GC_RETAINED_GENERATIONS', 'OAK_GC_FORCE_TIMEOUT_SECONDS',
   'OAK_GC_ESTIMATION_SIZE_DELTA_BYTES', 'OAK_GC_MEMORY_THRESHOLD_PERCENT',
   'OAK_GC_BINARY_ENABLED', 'OAK_GC_BINARY_INTERVAL_MS', 'OAK_GC_BINARY_GRACE_MS', 'OAK_GC_BINARY_DELETE_DELAY_MS',
+  'OAK_CONSENSUS_MAX_PENDING_MESSAGES', 'OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS', 'OAK_PROPOSAL_HARD_MAX_PENDING', 'OAK_PROPOSAL_PAYLOAD_SPILL_MAX_BYTES',
+  'OAK_PROPOSAL_PERSISTENCE_ENABLED', 'OAK_CLUSTER_SNAPSHOT_INTERVAL_MS', 'OAK_CLUSTER_SNAPSHOT_ENTRY_INTERVAL', 'OAK_FILESTORE_FLUSH_INTERVAL_MS',
 ]);
 
 // Launch-record keys the lifecycle scripts consume. When the environment leaves one unset, the

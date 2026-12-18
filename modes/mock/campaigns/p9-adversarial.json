@@ -1,0 +1,8 @@
+{
+  "id": "p9-adversarial",
+  "title": "P9 adversarial/protocol: about 30 low-rate malformed requests each get a governed 4xx with a code, never a 5xx; a follower redirects writes to the leader; no malformed proposal creates an operation, the digest is unchanged and no process dies",
+  "riskClass": "B",
+  "charter": ["P9"],
+  "scenario": "adversarial",
+  "params": { "spacingMs": 300, "settleMs": 1000, "skipCases": [], "terminalSeconds": 90, "convergenceSeconds": 60 }
+}

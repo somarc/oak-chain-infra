@@ -462,6 +462,8 @@ One `AeronInternalIngressClientManagerTest` error appears order-dependent and pa
 
 A formal cluster campaign must not hide this baseline. Either fix these tests or establish a reviewed, evidence-backed quarantine before claiming a release gate is green.
 
+**Closed (2026-12-18).** The module suite is green with nothing quarantined: `mvn verify -pl oak-segment-consensus -DskipITs` on JDK 21 ran 1,459 tests with 0 failures and 0 errors (2 skipped) on the branch of jackrabbit-oak #45, and CI (`-pl oak-segment-consensus -am verify -DskipITs`, JDK 17 and 21) passes on trunk `8231914`. P0-06 is that gate; it runs in CI, not in a campaign.
+
 ## 12. Execution ladder
 
 Run in this order, stopping on the first failed gate:

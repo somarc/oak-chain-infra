@@ -7,7 +7,13 @@ import path from 'node:path';
 import { SCENARIOS as ADMISSION_SCENARIOS } from './admission-scenarios.mjs';
 import { SCENARIOS as BINARY_SCENARIOS } from './binary-scenarios.mjs';
 import { SCENARIOS as MODE_SCENARIOS } from './mode-scenarios.mjs';
+import { SCENARIOS as ORDERING_SCENARIOS } from './ordering-scenarios.mjs';
 import { signingMode } from './client.mjs';
+import { SCENARIOS as DESTRUCTIVE_SCENARIOS } from './destructive-scenarios.mjs';
+import { SCENARIOS as FAILOVER_SCENARIOS } from './failover-scenarios.mjs';
+import { SCENARIOS as OBSERVABILITY_SCENARIOS } from './observability-scenarios.mjs';
+import { SCENARIOS as PROTOCOL_SCENARIOS } from './protocol-scenarios.mjs';
+import { SCENARIOS as SOAK_SCENARIOS } from './soak-scenarios.mjs';
 import { compactStamp, createRun, STATUS } from './evidence.mjs';
 import { FAULT_SCENARIOS } from './fault-scenarios.mjs';
 import { waitSettled } from './faults.mjs';
@@ -17,12 +23,57 @@ import { authorizeRiskClass, captureProvenance, describeTarget, processState, re
 
 const CAMPAIGN_DIR = 'modes/mock/campaigns';
 const SUITE_DIR = 'modes/mock/campaigns/suites';
-const SCENARIOS = Object.freeze({ ...BASE_SCENARIOS, ...FAULT_SCENARIOS, ...ADMISSION_SCENARIOS, ...BINARY_SCENARIOS, ...MODE_SCENARIOS });
+const SCENARIOS = Object.freeze({ ...BASE_SCENARIOS, ...FAULT_SCENARIOS, ...ADMISSION_SCENARIOS, ...BINARY_SCENARIOS, ...MODE_SCENARIOS, ...ORDERING_SCENARIOS, ...DESTRUCTIVE_SCENARIOS,
+  ...FAILOVER_SCENARIOS, ...OBSERVABILITY_SCENARIOS, ...PROTOCOL_SCENARIOS, ...SOAK_SCENARIOS });
 const PARAM_OPTIONS = {
+  'binary-offset': 'binaryOffset',
+  'binary-percent': 'binaryPercent',
+  'service-interval-seconds': 'serviceIntervalSeconds',
+  'cycles': 'cycles',
+  'digest-seconds': 'digestSeconds',
+  'duration-seconds': 'durationSeconds',
+  'fail-stop-seconds': 'failStopSeconds',
+  'fd-seconds': 'fdSeconds',
+  'health-seconds': 'healthSeconds',
+  'ingress-stable-seconds': 'ingressStableSeconds',
+  'max-interval-seconds': 'maxIntervalSeconds',
+  'max-writes': 'maxWrites',
+  'min-interval-seconds': 'minIntervalSeconds',
+  'pause-limit-seconds': 'pauseLimitSeconds',
+  'pause-seconds': 'pauseSeconds',
+  'queue-seconds': 'queueSeconds',
+  'resources-seconds': 'resourcesSeconds',
+  'round-interval-seconds': 'roundIntervalSeconds',
+  'slope-warmup-seconds': 'slopeWarmupSeconds',
+  'spacing-ms': 'spacingMs',
+  'survival-seconds': 'survivalSeconds',
+  'writes-before': 'writesBefore',
+  'writes-per-cycle': 'writesPerCycle',
+  'attempts': 'attempts',
+  'bootstrap-seconds': 'bootstrapSeconds',
+  'catch-up-seconds': 'catchUpSeconds',
+  'clients': 'clients',
   'concurrency': 'concurrency',
+  'concurrency-per-client': 'concurrencyPerClient',
+  'deletes': 'deletes',
+  'drain-seconds': 'drainSeconds',
+  'hold-ms': 'holdMs',
+  'resolve-seconds': 'resolveSeconds',
+  'restore-seconds': 'restoreSeconds',
+  'snapshot-writes': 'snapshotWrites',
+  'traffic-seconds': 'trafficSeconds',
+  'window-attempts': 'windowAttempts',
+  'window-poll-ms': 'windowPollMs',
+  'writes': 'writes',
   'convergence-seconds': 'convergenceSeconds',
   'election-seconds': 'electionSeconds',
+  'follower-bound-seconds': 'followerBoundSeconds',
+  'history-seed': 'historySeed',
   'idle-seconds': 'idleSeconds',
+  'max-pause-ms': 'maxPauseMs',
+  'ops': 'ops',
+  'ops-per-client': 'opsPerClient',
+  'poll-ms': 'pollMs',
   'recovery-seconds': 'recoverySeconds',
   'rounds': 'rounds',
   'sample': 'sample',
@@ -88,9 +139,12 @@ async function loadAcceptedRecords(dir) {
 }
 
 // `exporter` replaces ./exporter.mjs (tests inject a fake so no JVM ever reads a validator), and
-// `faults(target, { run })` returns a fault controller that replaces lifecycle/member.sh.
+// `faults(target, { run })` returns a fault controller that replaces lifecycle/member.sh,
+// `storeOps(target, { run })` replaces the destructive store operations (store-ops.mjs) and
+// `resources(target, { includeRootSize, includeFds })` the abort guard's host sampler (guard.mjs) and
+// `processInfo(node)` the process sampler (target.mjs processState: pid file, ps, port listener).
 // Signing: --envelope or OAK_TX_ENVELOPE=1 signs harness writes and deletes as EIP-712 envelopes.
-export async function runCampaign(name, options = {}, { env = process.env, exporter, faults, fetchImpl, log = () => {}, repoRoot }) {
+export async function runCampaign(name, options = {}, { env = process.env, exporter, faults, fetchImpl, log = () => {}, processInfo = processState, repoRoot, resources, storeOps }) {
   const campaign = await loadCampaign(repoRoot, name);
   const inputs = resolveInputs(campaign, options, env);
   const signing = signingMode({ env, options });
@@ -100,6 +154,8 @@ export async function runCampaign(name, options = {}, { env = process.env, expor
   for (const [option, param] of Object.entries(PARAM_OPTIONS)) {
     if (options[option] !== undefined && options[option] !== true) params[param] = Number(options[option]);
   }
+  // d5-crash-windows: --windows post-202,processing runs only those crash windows.
+  if (typeof options.windows === 'string' && options.windows.trim()) params.windows = options.windows.split(',').map((name) => name.trim()).filter(Boolean);
   const acceptedRecords = campaign.scenario === 'reconcile-accepted' ? await loadAcceptedRecords(options.accepted) : null;
 
   const runsDir = String(options['runs-dir'] || path.join(target.runtimeRoot, 'runs'));
@@ -114,7 +170,7 @@ export async function runCampaign(name, options = {}, { env = process.env, expor
     inputs,
     invokedCommand: process.argv.slice(1).join(' '),
     params,
-    processes: await Promise.all(target.nodes.map(processState)),
+    processes: await Promise.all(target.nodes.map(processInfo)),
     provenance: await captureProvenance(target, { env }),
     riskClass: campaign.riskClass,
     runId: run.id,
@@ -128,7 +184,8 @@ export async function runCampaign(name, options = {}, { env = process.env, expor
 
   try {
     const controller = faults ? faults(target, { run }) : undefined;
-    await SCENARIOS[campaign.scenario]({ acceptedRecords, env, exporter, faults: controller, http, inputs, manifest, run, seed, target }, params);
+    const stores = storeOps ? storeOps(target, { run }) : undefined;
+    await SCENARIOS[campaign.scenario]({ acceptedRecords, env, exporter, faults: controller, http, inputs, manifest, processState: processInfo, resources, run, seed, storeOps: stores, target }, params);
   } catch (error) {
     run.assert({
       assertionId: 'harness.error', expected: 'scenario completes', observed: error instanceof Error ? error.message : String(error),
@@ -145,7 +202,7 @@ export async function runCampaign(name, options = {}, { env = process.env, expor
 // ---------------------------------------------------------------------------------------
 // Suites: an ordered list of campaigns run against one target into one evidence directory,
 // with one summary and one report. Every campaign's risk class is authorized before the first
-// action. After a fault campaign (class C) the cluster must settle again; if it does not, the
+// action. After a fault or destructive campaign (class C or D) the cluster must settle again; if it does not, the
 // remaining campaigns are not run (charter §4.2 abort) and the suite fails.
 
 // GC state on every member (segment and binary), so a suite report says whether a revision GC,
@@ -230,7 +287,7 @@ export function renderSuiteReport({ manifest, results, suite, summary }) {
   return `${lines.join('\n')}\n`;
 }
 
-export async function runSuite(name, options = {}, { env = process.env, exporter, faults, fetchImpl, log = () => {}, repoRoot, settle = waitSettled }) {
+export async function runSuite(name, options = {}, { env = process.env, exporter, faults, fetchImpl, log = () => {}, processInfo, repoRoot, resources, settle = waitSettled, storeOps }) {
   const { campaigns, suite } = await loadSuite(repoRoot, name);
   const target = await resolveTarget({ env, options, repoRoot });
   for (const campaign of campaigns) {
@@ -253,14 +310,14 @@ export async function runSuite(name, options = {}, { env = process.env, exporter
   let abortReason = null;
   for (const campaign of campaigns) {
     log(`▶ ${campaign.id} (class ${campaign.riskClass})`);
-    const result = await runCampaign(campaign.id, { ...options, 'runs-dir': dir }, { env, exporter, faults, fetchImpl, log, repoRoot });
+    const result = await runCampaign(campaign.id, { ...options, 'runs-dir': dir }, { env, exporter, faults, fetchImpl, log, processInfo, repoRoot, resources, storeOps });
     const tsv = await readFile(path.join(result.dir, 'assertions.tsv'), 'utf8');
     const failing = tsv.trim().split('\n').slice(1).map((line) => line.split('\t'))
       .filter(([, , kind, , , status]) => kind === 'required' && status !== STATUS.PASS)
       .map(([scenarioId, assertionId, , , observed, status]) => ({ assertionId, observed, scenarioId, status }));
     results.push({ campaign, dir: result.dir, failing, summary: result.summary });
     log(`  ${result.summary.status} — required ${result.summary.required.pass}/${result.summary.required.total}`);
-    if (campaign.riskClass === 'C') {
+    if (campaign.riskClass === 'C' || campaign.riskClass === 'D') {
       const settled = await settle(http, target, { deadlineMs: Number(options['recovery-seconds'] ?? 180) * 1_000 });
       if (!settled.settled) {
         abortedAfter = campaign.id;

@@ -1,0 +1,8 @@
+{
+  "id": "r6-snapshot-validation",
+  "title": "R6-05 snapshot validation: after an Aeron snapshot, a stopped follower's latest service snapshot is truncated (disposable root only); it refuses to start with a clear error or recovers to the identical state, never diverges silently",
+  "riskClass": "D",
+  "charter": ["R6-05"],
+  "scenario": "snapshot-validation",
+  "params": { "snapshotWrites": 30, "corruption": "truncate", "corruptBytes": 96, "restoreSeconds": 300, "repair": true, "terminalSeconds": 90, "convergenceSeconds": 120, "recoverySeconds": 300, "pollMs": 250 }
+}

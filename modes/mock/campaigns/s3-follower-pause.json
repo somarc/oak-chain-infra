@@ -1,0 +1,8 @@
+{
+  "id": "s3-follower-pause",
+  "title": "S3-03 follower STOP: one follower SIGSTOPped for at most 6 s (under Aeron's 10 s service interval) while the majority commits; no false partition claim, queues bounded; SIGCONT, catch-up, identical digest, no duplicate effect",
+  "riskClass": "C",
+  "charter": ["S3-03"],
+  "scenario": "follower-pause",
+  "params": { "writesBefore": 2, "writes": 3, "pauseSeconds": 6, "survivalSeconds": 3, "catchUpSeconds": 90, "drainSeconds": 90, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180, "pollMs": 250 }
+}
