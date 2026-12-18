@@ -7,6 +7,7 @@ import path from 'node:path';
 import { SCENARIOS as ADMISSION_SCENARIOS } from './admission-scenarios.mjs';
 import { SCENARIOS as BINARY_SCENARIOS } from './binary-scenarios.mjs';
 import { SCENARIOS as MODE_SCENARIOS } from './mode-scenarios.mjs';
+import { SCENARIOS as ORDERING_SCENARIOS } from './ordering-scenarios.mjs';
 import { signingMode } from './client.mjs';
 import { compactStamp, createRun, STATUS } from './evidence.mjs';
 import { FAULT_SCENARIOS } from './fault-scenarios.mjs';
@@ -17,12 +18,18 @@ import { authorizeRiskClass, captureProvenance, describeTarget, processState, re
 
 const CAMPAIGN_DIR = 'modes/mock/campaigns';
 const SUITE_DIR = 'modes/mock/campaigns/suites';
-const SCENARIOS = Object.freeze({ ...BASE_SCENARIOS, ...FAULT_SCENARIOS, ...ADMISSION_SCENARIOS, ...BINARY_SCENARIOS, ...MODE_SCENARIOS });
+const SCENARIOS = Object.freeze({ ...BASE_SCENARIOS, ...FAULT_SCENARIOS, ...ADMISSION_SCENARIOS, ...BINARY_SCENARIOS, ...MODE_SCENARIOS, ...ORDERING_SCENARIOS });
 const PARAM_OPTIONS = {
   'concurrency': 'concurrency',
   'convergence-seconds': 'convergenceSeconds',
   'election-seconds': 'electionSeconds',
+  'follower-bound-seconds': 'followerBoundSeconds',
+  'history-seed': 'historySeed',
   'idle-seconds': 'idleSeconds',
+  'max-pause-ms': 'maxPauseMs',
+  'ops': 'ops',
+  'ops-per-client': 'opsPerClient',
+  'poll-ms': 'pollMs',
   'recovery-seconds': 'recoverySeconds',
   'rounds': 'rounds',
   'sample': 'sample',

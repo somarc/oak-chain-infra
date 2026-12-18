@@ -1,0 +1,8 @@
+{
+  "id": "o2-seeded-two-clients",
+  "title": "O2-02 seeded two-client history: two closed-loop clients, 48 interleaved writes and deletes from a fixed seed in their own and a shared namespace; the history checker admits it",
+  "riskClass": "B",
+  "charter": ["O2-02"],
+  "scenario": "seeded-two-clients",
+  "params": { "historySeed": 20250201, "opsPerClient": 24, "maxPauseMs": 300, "pollMs": 250, "terminalSeconds": 90, "convergenceSeconds": 60 }
+}

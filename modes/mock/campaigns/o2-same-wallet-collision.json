@@ -1,0 +1,8 @@
+{
+  "id": "o2-same-wallet-collision",
+  "title": "O2-03 same-wallet collision: closely timed writes, same-target deletes and write/delete races from one wallet; distinct proposals never collide and each raced path ends in a serial outcome on every member",
+  "riskClass": "B",
+  "charter": ["O2-03"],
+  "scenario": "same-wallet-collision",
+  "params": { "burst": 6, "sameTargetDeletes": 3, "races": 2, "pollMs": 250, "terminalSeconds": 90, "convergenceSeconds": 60 }
+}

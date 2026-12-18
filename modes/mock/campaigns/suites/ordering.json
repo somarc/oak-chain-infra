@@ -1,0 +1,13 @@
+{
+  "id": "ordering",
+  "title": "Ordering and linearizability (charter phase 2): serialized history, seeded two-client history, same-wallet collision, immediate post-commit reads, recursive convergence",
+  "description": "Class A and B only (needs --allow-class B) on one disposable cluster; pass --envelope on a cluster launched with OAK_ADMISSION_ENVELOPE=required. Each campaign uses fresh wallets and namespaces and at most 50 operations from at most 2 clients.",
+  "campaigns": [
+    "p0-preflight",
+    "o2-serialized-history",
+    "o2-seeded-two-clients",
+    "o2-same-wallet-collision",
+    "o2-immediate-post-commit-reads",
+    "o2-convergence"
+  ]
+}

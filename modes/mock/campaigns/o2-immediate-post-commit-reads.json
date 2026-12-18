@@ -1,0 +1,8 @@
+{
+  "id": "o2-immediate-post-commit-reads",
+  "title": "O2-04 immediate post-commit reads: the leader reads its own commit at once; every follower is current within the bound, and each staleness window is measured",
+  "riskClass": "B",
+  "charter": ["O2-04"],
+  "scenario": "immediate-post-commit-reads",
+  "params": { "writes": 4, "deletes": 2, "followerBoundSeconds": 5, "readIntervalMs": 50, "pollMs": 100, "leaderReadYourCommit": "required", "terminalSeconds": 90, "convergenceSeconds": 60 }
+}

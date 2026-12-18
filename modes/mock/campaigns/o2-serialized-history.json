@@ -1,0 +1,8 @@
+{
+  "id": "o2-serialized-history",
+  "title": "O2-01 serialized history: one client, 30 writes and deletes over two namespaces, each awaited to its outcome; the offline model admits the history and the strict digest is identical",
+  "riskClass": "B",
+  "charter": ["O2-01"],
+  "scenario": "serialized-history",
+  "params": { "ops": 30, "pollMs": 250, "terminalSeconds": 90, "convergenceSeconds": 60 }
+}
