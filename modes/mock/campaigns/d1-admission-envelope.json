@@ -1,0 +1,8 @@
+{
+  "id": "d1-admission-envelope",
+  "title": "F1-04 signed admission (D1): under policy required, legacy, replayed, tampered, expired and duplicate writes are refused without mutation; one envelope write and delete commit and converge",
+  "riskClass": "B",
+  "charter": ["F1-04"],
+  "scenario": "admission-envelope",
+  "params": { "terminalSeconds": 90, "convergenceSeconds": 60, "settleSeconds": 2 }
+}

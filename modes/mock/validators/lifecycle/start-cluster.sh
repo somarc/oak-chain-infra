@@ -117,6 +117,7 @@ Environment:
   OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH  Proposal queue persistence flush batch size
   OAK_CONSENSUS_MAX_PENDING_MESSAGES    Backpressure pending cap
   OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS Backpressure timeout ms
+  OAK_ADMISSION_ENVELOPE                both (default) or required: refuse writes and deletes without a signed envelope
   OAK_RATE_LIMIT_ENABLED                true|false HTTP rate limiting (default false in mock mode).
   OAK_CONSENSUS_JAR                     Absolute path of the consensus jar every member runs (default: the workspace jar,
                                         copied read-only to <root>/jars and pinned).

@@ -1,0 +1,188 @@
+{
+  "generator": "ethers 6.15.0",
+  "signer": {
+    "privateKey": "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+    "address": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+  },
+  "domainSaltNote": "fixture genesis integrityDigest (bytes32)",
+  "types": {
+    "OakWrite": [
+      {
+        "name": "wallet",
+        "type": "address"
+      },
+      {
+        "name": "namespace",
+        "type": "string"
+      },
+      {
+        "name": "organization",
+        "type": "string"
+      },
+      {
+        "name": "contentType",
+        "type": "string"
+      },
+      {
+        "name": "messageHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "binarySha256",
+        "type": "bytes32"
+      },
+      {
+        "name": "binarySize",
+        "type": "uint64"
+      },
+      {
+        "name": "mimeType",
+        "type": "string"
+      },
+      {
+        "name": "createdAt",
+        "type": "uint64"
+      },
+      {
+        "name": "deadline",
+        "type": "uint64"
+      },
+      {
+        "name": "salt",
+        "type": "bytes32"
+      }
+    ],
+    "OakDelete": [
+      {
+        "name": "wallet",
+        "type": "address"
+      },
+      {
+        "name": "namespace",
+        "type": "string"
+      },
+      {
+        "name": "contentPath",
+        "type": "string"
+      },
+      {
+        "name": "deadline",
+        "type": "uint64"
+      },
+      {
+        "name": "salt",
+        "type": "bytes32"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "mock-write-text",
+      "mode": "mock",
+      "domain": {
+        "name": "Oak Chain",
+        "version": "1",
+        "salt": "0x2441fb048c5110cc576560f6a339676ab3b6e071662bcc310878ef0fbc9f60de"
+      },
+      "primaryType": "OakWrite",
+      "message": "hello oak",
+      "value": {
+        "wallet": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "namespace": "",
+        "organization": "acme",
+        "contentType": "page",
+        "messageHash": "0x496ee2447a9b033e4ec8d1a892a3e225e6e72318ac6a1d6e886f5d6d935796dc",
+        "binarySha256": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "binarySize": 0,
+        "mimeType": "",
+        "createdAt": 1797552581159,
+        "deadline": 1797556181,
+        "salt": "0x0101010101010101010101010101010101010101010101010101010101010101"
+      },
+      "domainSeparator": "0xad3b50844fee205fd58684c193dd75fbf49b457ba977a03e6c289732ba35eb73",
+      "structHash": "0x6f5786ac90240ac238f3ed663728a9c9a437fa2fe59e58a61227e40d403ae209",
+      "digest": "0x622a93aa2d69205c84614d41e2fe1a64886155d32fd8b9e6213540a94b59c02b",
+      "proposalId": "0x622a93aa2d69205c84614d41e2fe1a64886155d32fd8b9e6213540a94b59c02b",
+      "signature": "0xc54e6385851e9d0fac4a6a05c7f4db4834309001f211ef4b7ea0e5a3d7c6b0094cee9777a511258755ce19e2a4a380e3015f342b07cee651c3d434de847fb0241c",
+      "recovered": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "sepolia-write-binary-utf8",
+      "mode": "sepolia",
+      "domain": {
+        "name": "Oak Chain",
+        "version": "1",
+        "chainId": 11155111,
+        "salt": "0x2441fb048c5110cc576560f6a339676ab3b6e071662bcc310878ef0fbc9f60de"
+      },
+      "primaryType": "OakWrite",
+      "message": "naïve ☕ — 写",
+      "value": {
+        "wallet": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "namespace": "",
+        "organization": "",
+        "contentType": "file",
+        "messageHash": "0xa9fa12128b0079687568c421aa833e8f3e5fc88950e1e27901b6021fb2ac5b69",
+        "binarySha256": "0xed06f9cbf0fe878013ccb266170e6b3ba676933a6f065675cc0115c840bf1442",
+        "binarySize": 22216,
+        "mimeType": "image/jpeg",
+        "createdAt": 1797552600000,
+        "deadline": 1797556200,
+        "salt": "0xabababababababababababababababababababababababababababababababab"
+      },
+      "domainSeparator": "0x15510384d8042ad59666342a6c606709d2bc5cd1758177e1b7b142fe6e3a797c",
+      "structHash": "0x14a5a2c5540ef1b56a43af3d0f289ad599b2f069ca97cfb2c6d5c88acf7d39e8",
+      "digest": "0x8850592aae84f1c5058742882c04c6ed41cc808d215495d5c89a1d61078c6e96",
+      "proposalId": "0x8850592aae84f1c5058742882c04c6ed41cc808d215495d5c89a1d61078c6e96",
+      "signature": "0x36f42b997e15ad6085275d73869020e78407df0f79fe38ebec7b2acfefc250290f0a4dd6cf4f3d7fffdb1ac820273285fa6dc25d9210549c2c542116dfe730781b",
+      "recovered": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "mock-delete",
+      "mode": "mock",
+      "domain": {
+        "name": "Oak Chain",
+        "version": "1",
+        "salt": "0x2441fb048c5110cc576560f6a339676ab3b6e071662bcc310878ef0fbc9f60de"
+      },
+      "primaryType": "OakDelete",
+      "value": {
+        "wallet": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "namespace": "",
+        "contentPath": "/oak-chain/f3/9f/d6/0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266/acme/content/page-1797552581159-0badc0de",
+        "deadline": 1797556181,
+        "salt": "0x0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      "domainSeparator": "0xad3b50844fee205fd58684c193dd75fbf49b457ba977a03e6c289732ba35eb73",
+      "structHash": "0xdf20d55aa73c09f4f5144f64b2283805fc902082c348857654fd0cdaacb20fa7",
+      "digest": "0xa37b3fb17e748dfce55ca2a47d293a6037ea80034ebf8c9d333f36fabcada380",
+      "proposalId": "0xa37b3fb17e748dfce55ca2a47d293a6037ea80034ebf8c9d333f36fabcada380",
+      "signature": "0x63ef619578e08840dbe4b9735590b9dc38a55e62097e4e9213a5e9464905bbe8721d40958814d6e7b11ddf6b94b2e3ef5db6e2cf7745e48aaafbd464381d63b51c",
+      "recovered": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "local-delete-other-namespace",
+      "mode": "local",
+      "domain": {
+        "name": "Oak Chain",
+        "version": "1",
+        "chainId": 31337,
+        "salt": "0x2441fb048c5110cc576560f6a339676ab3b6e071662bcc310878ef0fbc9f60de"
+      },
+      "primaryType": "OakDelete",
+      "value": {
+        "wallet": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "namespace": "0x1234567890123456789012345678901234567890",
+        "contentPath": "/oak-chain/12/34/56/0x1234567890123456789012345678901234567890/content/page-1-12345678",
+        "deadline": 1797556181,
+        "salt": "0x0303030303030303030303030303030303030303030303030303030303030303"
+      },
+      "domainSeparator": "0x3168cd21a09e7eeecebf4d1cab7edace4bc0df296cc5e2efc85ab3e15196d3a9",
+      "structHash": "0xeb86fd208ccdf98f6acecdf7d7e1db946db2478eb3a13695903a4fd2c10e071b",
+      "digest": "0xcdd20e16e3b0d12945ccffe55c0548aa16e80e1db908e1dc0cde4a6cd6a36cd0",
+      "proposalId": "0xcdd20e16e3b0d12945ccffe55c0548aa16e80e1db908e1dc0cde4a6cd6a36cd0",
+      "signature": "0xb9a0bd1d798dcdb2c80fb836a8737aa9a2a290f68286948a87475fb86c4e805c30f6e656d8d48d0aae013ad0fe00dde7481369556e05e945603f0e33e4cefc1c1b",
+      "recovered": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    }
+  ]
+}

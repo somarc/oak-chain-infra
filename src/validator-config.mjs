@@ -62,6 +62,7 @@ const ENV_SETTINGS = [
   ['OAK_PROPOSAL_PERSISTENCE_DIR', PIDS.queue, 'persistence.dir', 'String'],
   ['OAK_CONSENSUS_MAX_PENDING_MESSAGES', PIDS.queue, 'max.pending.messages', 'Long'],
   ['OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS', PIDS.queue, 'backpressure.timeout.ms', 'Long'],
+  ['OAK_ADMISSION_ENVELOPE', PIDS.queue, 'admission.envelope', 'String', { values: ['both', 'required'] }],
   ['OAK_BLOCKCHAIN_MODE', PIDS.blockchain, 'mode', 'String'],
   ['OAK_BLOCKCHAIN_CONTRACT_ADDRESS', PIDS.blockchain, 'contract.address', 'String'],
   // An RPC URL often carries an API key: referenced, never written.

@@ -39,7 +39,7 @@ const parentOf = (storagePath) => storagePath.slice(0, storagePath.lastIndexOf('
 // ---------------------------------------------------------------------------------------
 // Shared steps
 
-async function gateSettled(ctx, scenarioId, label, { deadlineMs = 60_000, members } = {}) {
+export async function gateSettled(ctx, scenarioId, label, { deadlineMs = 60_000, members } = {}) {
   const settled = await waitSettled(ctx.http, ctx.target, { deadlineMs, members });
   ctx.run.assert({
     assertionId: `settled.${label}`, expected: `${members ? members.length : ctx.target.size} members up, exactly one agreed LEADER within ${deadlineMs / 1_000}s`,
@@ -144,10 +144,10 @@ async function copiesOf(ctx, row, members) {
 }
 
 // Strict logical-state digest (charter §8) on the given members, via the HTTP segment exporter.
-async function digestGate(ctx, scenarioId, label, { members = ctx.target.nodes.map((node) => node.id), required = true } = {}) {
+export async function digestGate(ctx, scenarioId, label, { members = ctx.target.nodes.map((node) => node.id), required = true } = {}) {
   let exporter;
   try {
-    exporter = await import('./exporter.mjs');
+    exporter = ctx.exporter ?? await import('./exporter.mjs');
   } catch (error) {
     ctx.run.assert({
       assertionId: `digest.${label}`, expected: 'strict state digest identical on every member', kind: required ? 'required' : 'diagnostic',

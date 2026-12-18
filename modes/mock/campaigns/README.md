@@ -2,7 +2,7 @@
 
 These are campaign definitions for the consensus test harness (`src/harness/`). It implements charter (`validators/tests/CONSENSUS-TEST-CHARTER.md`) phases 0–4 and 6 and the §9 components: preflight, evidence runner, operation client, state exporter, cluster sampler, fault controller and reporter.
 
-Each campaign is data: an id, a risk class (§3.3), the charter scenario IDs it covers, the scenario it runs, and that scenario's parameters. The scenarios themselves live in `src/harness/scenarios.mjs` (classes A and B) and `src/harness/fault-scenarios.mjs` (class C and F1-05).
+Each campaign is data: an id, a risk class (§3.3), the charter scenario IDs it covers, the scenario it runs, and that scenario's parameters. The scenarios themselves live in `src/harness/scenarios.mjs` (classes A and B), `src/harness/fault-scenarios.mjs` (class C and F1-05) and `src/harness/admission-scenarios.mjs` (signed admission, F1-04).
 
 ```bash
 oak-chain mock campaign list
@@ -10,7 +10,10 @@ oak-chain mock campaign run p0-preflight                                        
 oak-chain mock campaign run reconcile-accepted --accepted <load-run>/<name>-accepted-<ts>   # class A
 oak-chain mock campaign run f1-one-write --allow-class B [--allow-live-root]         # class B, 2 writes
 oak-chain mock campaign run f1-mixed-batch --allow-class B [--allow-live-root]       # class B, 21 ops
+oak-chain mock campaign run d1-admission-envelope --allow-class B --runtime-root <disposable root>   # class B, needs admission.envelope=required
 ```
+
+Harness writes and deletes are signed with legacy EIP-191 by default. `--envelope` (or `OAK_TX_ENVELOPE=1`) signs them as EIP-712 admission envelopes instead, using the domain the cluster publishes on `/v1/blockchain/config` (`modes/mock/TRANSACTION-CONTRACT.md`). The run's `manifest.json` records the mode in `signing`, and each ledger row in `signing`.
 
 | Campaign | Class | What it proves |
 |---|---|---|
@@ -19,6 +22,7 @@ oak-chain mock campaign run f1-mixed-batch --allow-class B [--allow-live-root]  
 | `f1-mixed-batch` | B | **F1-02 (packing):** one registered wallet commits 6 setup writes, then fires 3 rounds of write, delete, write, delete, write concurrently at the leader so they share a packing window. In Oak a delete is an append without the node, so packing is legitimate; the outcome must not depend on it. Every committed delete's node is absent from the head (404) on every validator, and every burst write holds exactly its submitted values. The API does not expose batch membership, so the end state is asserted either way. `--rounds`, `--terminal-seconds` and `--convergence-seconds` override the parameters. |
 | `reconcile-accepted` | A | Every write a load run reported as accepted (from `CAPTURE_WRITE_ACCEPTS=true`) reached a terminal outcome. Each one is present on every validator, carries the right proposal identity, and is strictly identical across nodes. |
 | `f1-duplicate-proposal` | B | **F1-05:** a committed write is resent byte for byte (same proposalId and signature), and a second write is resent while still in flight. Each proposal must leave exactly one node on every validator. A write's node name embeds the leader's clock, so a second effect would land at a new path; the harness counts nodes under the parent that end with the proposal prefix. |
+| `d1-admission-envelope` | B | **F1-04, signed admission:** needs a cluster whose policy is `admission.envelope=required`. **(g)** One valid envelope write is accepted with `operationId` equal to its digest, then COMMITTED, exact and identical everywhere. Its path derived from the signed `createdAt` is a diagnostic. **Refusals, with no mutation:** **(a)** a legacy EIP-191 write (`400 envelope_required`); **(b)** the accepted envelope under another proposalId (`400 proposal_id_mismatch`); **(c)** a fresh envelope sent with a swapped binary; **(d)** a tampered message; **(e)** a passed deadline; **(f)** the accepted envelope resent (duplicate). For (c)–(f) only a 4xx is required; the actual code is a diagnostic. No refused proposalId is ever COMMITTED, and the strict state digest after the refusals equals the one before. **(g)** An envelope delete of the written node commits, leaves every head, and the digests match. The positive write runs first, so a validator that refuses every envelope cannot pass. |
 | `o2-convergence` | A | **O2-05:** the strict typed state digest of `/` (hidden nodes included) is identical on every validator. |
 | `s3-follower-term` / `s3-follower-kill` | C | **S3-01/02:** one follower is stopped (SIGTERM, no escalation) or SIGKILLed. Five writes commit with the remaining majority, the follower restarts and catches up, every value is exact on all members, and the digests match. |
 | `s3-leader-term` | C | **S3-04:** after three committed writes the leader is stopped in a quiet window. One new leader within 90 s, the writes are preserved, and the old leader rejoins as a follower. |

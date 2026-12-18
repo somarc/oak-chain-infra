@@ -121,8 +121,9 @@ const MEMBERSHIP_KEYS = [
 ];
 
 // The validator settings start-cluster.sh records (OAK_LAUNCH_CONFIG_KEYS in lifecycle/lib/launch-record.sh):
-// sharding, federation and GC. member.sh refuses a restart whose environment sets one differently.
+// admission, sharding, federation and GC. member.sh refuses a restart whose environment sets one differently.
 export const RECORDED_CONFIG_KEYS = Object.freeze([
+  'OAK_ADMISSION_ENVELOPE',
   'OAK_SHARDING_LOCAL_PREFIXES', 'OAK_SHARDING_REMOTE_ROUTES',
   'OAK_FEDERATION_ENTERPRISE_ID', 'OAK_FEDERATION_MODE', 'OAK_FEDERATION_REGISTRY', 'OAK_FEDERATION_DIRECTORY_FILE', 'OAK_FEDERATION_POLL_MS',
   'OAK_GC_ENABLED', 'OAK_GC_TAIL_INTERVAL_MS', 'OAK_GC_FULL_INTERVAL_MS', 'OAK_GC_RETAINED_GENERATIONS', 'OAK_GC_FORCE_TIMEOUT_SECONDS',
