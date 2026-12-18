@@ -1,0 +1,8 @@
+{
+  "id": "r6-empty-follower-bootstrap",
+  "title": "R6-04 empty follower bootstrap: a stopped follower's store is erased (disposable root only) and it bootstraps to the identical state, deletes included; the bootstrap path is recorded",
+  "riskClass": "D",
+  "charter": ["R6-04"],
+  "scenario": "empty-follower-bootstrap",
+  "params": { "writes": 8, "deletes": 2, "writesWhileEmpty": 2, "bootstrapSeconds": 300, "terminalSeconds": 90, "convergenceSeconds": 120, "recoverySeconds": 300, "pollMs": 250 }
+}

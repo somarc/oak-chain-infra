@@ -699,3 +699,6 @@ export const SCENARIOS = Object.freeze({
   'seeded-two-clients': seededTwoClients,
   'serialized-history': serializedHistory,
 });
+
+// History collection and judging, shared with the destructive (class D) scenarios.
+export { allCommittedStatus, context as historyContext, judge, outcomeCounts, registerAll, runOp, settle, submitOp };

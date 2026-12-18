@@ -1,0 +1,14 @@
+{
+  "id": "destructive",
+  "title": "Destructive campaigns (charter phases 5-7): durability crash windows, stale follower replay, empty follower bootstrap, snapshot validation, bounded backpressure",
+  "description": "Class D: pass --allow-class D on a disposable runtime root (inside ~/oak-chain-charter/ or marked with .oak-chain-disposable); refused on the long-lived root under any flag. One fresh cluster launched with the destructive env (campaigns README). Every class D campaign runs under the abort guard, and the cluster must settle after each.",
+  "campaigns": [
+    "p0-preflight",
+    "r6-stale-follower-replay",
+    "d5-crash-windows",
+    "r6-empty-follower-bootstrap",
+    "r6-snapshot-validation",
+    "b7-backpressure",
+    "o2-convergence"
+  ]
+}

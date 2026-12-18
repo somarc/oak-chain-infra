@@ -1,0 +1,12 @@
+{
+  "id": "d5-crash-windows",
+  "title": "D5-01..05 durability crash windows: the leader SIGKILLed after the 202, while PROCESSING (followers paused), while durability is pending (applied, not ACKED), and after COMMITTED; every outcome explainable, same-ID resends have one effect",
+  "riskClass": "D",
+  "charter": ["D5-01", "D5-02", "D5-03", "D5-04", "D5-05"],
+  "scenario": "crash-windows",
+  "params": {
+    "windows": ["post-202", "processing", "durability-pending", "post-commit"],
+    "windowAttempts": 2, "holdMs": 1500, "windowPollMs": 5, "windowSeconds": 20, "resolveSeconds": 20, "restartMode": "kill",
+    "electionSeconds": 90, "terminalSeconds": 90, "convergenceSeconds": 60, "recoverySeconds": 180, "pollMs": 250
+  }
+}

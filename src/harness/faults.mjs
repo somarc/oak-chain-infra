@@ -21,8 +21,12 @@ function tail(text, max = 1_500) {
   return value.length > max ? `…${value.slice(-max)}` : value;
 }
 
+// pause/resume (SIGSTOP/SIGCONT) freeze a member without killing it: class D durability windows hold
+// an operation in flight by pausing the followers (member.sh pause|resume, same PID identity check).
 export const FAULT_ACTIONS = Object.freeze({
   kill: { env: { KILL_WAIT_SECONDS: '15' }, signal: 'SIGKILL' },
+  pause: { env: {}, signal: 'SIGSTOP' },
+  resume: { env: {}, signal: 'SIGCONT' },
   start: { env: {}, signal: null },
   stop: { env: { STOP_ESCALATE: 'false', STOP_WAIT_SECONDS: '45' }, signal: 'SIGTERM' },
 });

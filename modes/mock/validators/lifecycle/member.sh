@@ -38,7 +38,7 @@ CONFIG_KEYS="$OAK_LAUNCH_CONFIG_KEYS"
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") start|stop|kill|restart <member-id>
+Usage: $(basename "$0") start|stop|kill|restart|pause|resume <member-id>
        $(basename "$0") status [member-id]
 
   start    Launch one validator. Clears its Aeron media-driver dir first; cluster/archive
@@ -46,6 +46,8 @@ Usage: $(basename "$0") start|stop|kill|restart <member-id>
   stop     Graceful stop: SIGTERM, wait up to STOP_WAIT_SECONDS (default $STOP_WAIT_SECONDS), then SIGKILL.
   kill     Hard crash: SIGKILL immediately (fault injection).
   restart  stop, then start.
+  pause    Freeze the process (SIGSTOP): it holds its state but answers nothing (fault injection).
+  resume   Continue a paused process (SIGCONT).
   status   Process and HTTP state for one member, or for all members.
 
 Environment:
@@ -324,6 +326,29 @@ stop_member() {
   echo "✅ validator-$node stopped (${waited}s)"
 }
 
+# SIGSTOP / SIGCONT, only to a process whose command line names this member's store (member_pid).
+signal_member() {
+  local node="$1" signal="$2" pid state
+  pid="$(member_pid "$node")"
+  if [ -z "$pid" ]; then
+    echo "❌ validator-$node is not running; nothing to $( [ "$signal" = STOP ] && echo pause || echo resume )"
+    return 1
+  fi
+  kill "-$signal" "$pid" 2>/dev/null || true
+  sleep 0.2
+  state="$(ps -p "$pid" -o stat= 2>/dev/null | tr -d '[:space:]' || true)"
+  if [ "$signal" = "STOP" ]; then
+    case "$state" in
+      T*) echo "✅ validator-$node paused (pid $pid, SIGSTOP)"; return 0 ;;
+      *) echo "❌ validator-$node (pid $pid) is not stopped after SIGSTOP (state ${state:-gone})"; return 1 ;;
+    esac
+  fi
+  case "$state" in
+    T*|'') echo "❌ validator-$node (pid $pid) did not continue after SIGCONT (state ${state:-gone})"; return 1 ;;
+    *) echo "✅ validator-$node resumed (pid $pid, SIGCONT)"; return 0 ;;
+  esac
+}
+
 status_member() {
   local node="$1" pid port code state
   pid="$(member_pid "$node")"
@@ -375,6 +400,14 @@ case "$action" in
     require_member "${2:-}"
     stop_member "$2" TERM
     start_member "$2"
+    ;;
+  pause)
+    require_member "${2:-}"
+    signal_member "$2" STOP
+    ;;
+  resume)
+    require_member "${2:-}"
+    signal_member "$2" CONT
     ;;
   status)
     if [ -n "${2:-}" ]; then

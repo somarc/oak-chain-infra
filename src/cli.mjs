@@ -854,7 +854,7 @@ async function runCampaignCommand(verb, name, options) {
     return;
   }
   if (verb !== 'run' || !name) {
-    throw new Error('Usage: oak-chain mock campaign list | suites | run <name> | suite <name> [--allow-class B,C] [--allow-live-root] [--runtime-root PATH] [--runs-dir PATH] [--accepted DIR] [--rounds N] [--terminal-seconds N] [--convergence-seconds N] [--recovery-seconds N] [--envelope] [--older-jar PATH] [--current-jar PATH]');
+    throw new Error('Usage: oak-chain mock campaign list | suites | run <name> | suite <name> [--allow-class B,C,D] [--allow-live-root] [--runtime-root PATH] [--runs-dir PATH] [--accepted DIR] [--rounds N] [--terminal-seconds N] [--convergence-seconds N] [--recovery-seconds N] [--envelope] [--older-jar PATH] [--current-jar PATH]');
   }
   const result = await runCampaign(name, options, {
     log: (line) => process.stderr.write(`${line}\n`),
@@ -912,7 +912,7 @@ function printHelp() {
   println('  oak-chain mock campaign run <name> [--allow-class B] [--allow-live-root] [--runtime-root PATH] [--runs-dir PATH] [--accepted DIR] [--rounds N] [--terminal-seconds N] [--convergence-seconds N] [--envelope] [--older-jar PATH] [--current-jar PATH]');
   println('  oak-chain mock campaign suites');
   println('  oak-chain mock chain up [--contracts-dir DIR] [--port 8545] [--out FILE]   Hardhat node + ValidatorPaymentV5 for a local-mode member');
-  println('  oak-chain mock campaign suite <name> --runtime-root PATH --allow-class B,C [--runs-dir PATH] [--recovery-seconds N]');
+  println('  oak-chain mock campaign suite <name> --runtime-root PATH --allow-class B,C[,D] [--runs-dir PATH] [--recovery-seconds N]   (class D: disposable roots only)');
   println('  oak-chain tx key|write|delete|verify ...   Conformant signed transactions (modes/mock/TRANSACTION-CONTRACT.md)');
   println('  oak-chain mock verify smoke|binary|surfaces-single [--dry-run] [-- <script args...>]');
   println('  oak-chain lab 3x2 up|down|status [--dry-run] [-- <script args...>]');

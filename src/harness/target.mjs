@@ -4,10 +4,14 @@
 // needs an explicit --allow-class, and the long-lived legacy root (~/oak-chain) additionally
 // needs --allow-live-root (charter §3.2). Controlled faults (class C) never run on the legacy
 // root: they signal validator processes, and §3.2 keeps that root free of faults.
+// Destructive campaigns (class D: wipes, corruption, small-cap overload) run only on a root
+// proven disposable (classifyRoot): strictly inside ~/oak-chain-charter/, or carrying the marker
+// file DISPOSABLE_MARKER. The legacy root, any OAK_PROTECTED_ROOTS entry and any ancestor of one
+// are never disposable, whatever the flags (--allow-live-root and OAK_ALLOW_LIVE_ROOT do not apply).
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync, realpathSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,9 +50,11 @@ export async function resolveTarget({ env = process.env, options = {}, repoRoot 
     };
   });
   const legacyRoot = path.join(config.home, 'oak-chain');
+  const rootClass = classifyRoot(config.runtimeRoot, { env, home: config.home });
   return {
     ...config,
-    isLegacyRoot: path.resolve(config.runtimeRoot) === path.resolve(legacyRoot),
+    isLegacyRoot: path.resolve(config.runtimeRoot) === path.resolve(legacyRoot) || rootClass.kind === 'protected',
+    rootClass,
     nodes,
     // The OAK workspace holding jackrabbit-oak; OAK_ROOT wins (a Studio worktree is not inside it).
     oakRoot: path.resolve(env.OAK_ROOT || path.resolve(repoRoot, '..')),
@@ -56,11 +62,67 @@ export async function resolveTarget({ env = process.env, options = {}, repoRoot 
   };
 }
 
+// Marker an operator puts in a runtime root to declare it throwaway (`touch <root>/.oak-chain-disposable`).
+export const DISPOSABLE_MARKER = '.oak-chain-disposable';
+
+function physical(p) {
+  try {
+    return realpathSync(p);
+  } catch (_error) {
+    return path.resolve(p);
+  }
+}
+
+const inside = (child, parent) => child.startsWith(`${parent}${path.sep}`);
+
+// Is this runtime root disposable (class D may wipe, corrupt and overload it)? Compares physical
+// paths, so a symlink to the live root is the live root. Returns { disposable, kind, reason }:
+// kind 'protected' (the live root or an OAK_PROTECTED_ROOTS entry), 'ancestor' (holds one),
+// 'charter' (strictly inside ~/oak-chain-charter/), 'marked' (has the marker) or 'unproven'.
+export function classifyRoot(runtimeRoot, { env = process.env, home = os.homedir() } = {}) {
+  const root = physical(String(runtimeRoot || ''));
+  const protectedRoots = [path.join(home, 'oak-chain'), ...String(env.OAK_PROTECTED_ROOTS ?? '').split(':').filter(Boolean)]
+    .map((entry) => physical(entry));
+  if (!runtimeRoot) return { disposable: false, kind: 'unproven', reason: 'no runtime root bound', root };
+  const hit = protectedRoots.find((entry) => entry === root);
+  if (hit) return { disposable: false, kind: 'protected', reason: `${root} is a protected live runtime root`, root };
+  const held = protectedRoots.find((entry) => inside(entry, root));
+  if (held || root === path.parse(root).root || root === physical(home)) {
+    return { disposable: false, kind: 'ancestor', reason: `${root} contains the protected root ${held ?? '(home or filesystem root)'}`, root };
+  }
+  if (inside(root, physical(path.join(home, 'oak-chain-charter')))) {
+    return { disposable: true, kind: 'charter', reason: `inside ${path.join(home, 'oak-chain-charter')}/`, root };
+  }
+  if (existsSync(path.join(root, DISPOSABLE_MARKER))) {
+    return { disposable: true, kind: 'marked', reason: `marked disposable by ${DISPOSABLE_MARKER}`, root };
+  }
+  return {
+    disposable: false, kind: 'unproven',
+    reason: `${root} is neither inside ~/oak-chain-charter/ nor marked with ${DISPOSABLE_MARKER}`, root,
+  };
+}
+
 export function authorizeRiskClass(target, riskClass, options = {}) {
   if (!RISK_CLASSES[riskClass]) throw new Error(`Unknown risk class ${riskClass}`);
   if (riskClass === 'A') return [];
   if (riskClass === 'D') {
-    throw new Error(`Risk class ${riskClass} (${RISK_CLASSES[riskClass]}) campaigns are not available in this harness yet`);
+    // Never on the live root, whatever the flags; only on a root proven disposable.
+    const rootClass = target.rootClass ?? classifyRoot(target.runtimeRoot, { home: target.home });
+    if (target.isLegacyRoot || !rootClass.disposable) {
+      throw new Error(
+        `Risk class D (${RISK_CLASSES.D}) runs only on a disposable runtime root; refusing ${target.runtimeRoot}: `
+        + `${target.isLegacyRoot ? 'it is the long-lived legacy root (charter §3.2; --allow-live-root does not apply to class D)' : rootClass.reason}. `
+        + `Use a root inside ~/oak-chain-charter/, or mark a throwaway root with ${DISPOSABLE_MARKER}.`,
+      );
+    }
+    const allowedD = String(options['allow-class'] ?? '').toUpperCase().split(/[,\s]+/).filter(Boolean);
+    if (!allowedD.includes('D')) {
+      throw new Error(
+        `This campaign is risk class D: ${RISK_CLASSES.D}. Confirm the disposable root ${target.runtimeRoot} `
+        + '(it may be wiped, corrupted and overloaded) and rerun with --allow-class D.',
+      );
+    }
+    return ['class D', `disposable root (${rootClass.reason})`];
   }
   if (riskClass === 'C' && target.isLegacyRoot) {
     throw new Error(
@@ -211,6 +273,7 @@ export function describeTarget(target) {
     clusterName: target.clusterName,
     httpBase: target.httpBase,
     isLegacyRoot: target.isLegacyRoot,
+    rootClass: target.rootClass ?? null,
     launchRecord: target.launch,
     nodes: target.nodes.map(({ id, port, storeDir, url }) => ({ id, port, storeDir, url })),
     opsPort: target.opsPort,

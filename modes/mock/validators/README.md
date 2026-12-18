@@ -99,10 +99,14 @@ leaves the property at the validator's default. `GET /v1/config` (`oak-chain con
 - Proposal queue: `OAK_PROPOSAL_BATCH_MAX`, `OAK_PROPOSAL_FINALIZATION_CHUNK_SIZE`,
   `OAK_PROPOSAL_FINALIZATION_CHUNK_DELAY_MS`, `OAK_PROPOSAL_PERSISTENCE_ENABLED`,
   `OAK_PROPOSAL_PERSISTENCE_FLUSH_MS`, `OAK_PROPOSAL_PERSISTENCE_FLUSH_BATCH`, `OAK_PROPOSAL_PERSISTENCE_DIR`,
-  `OAK_CONSENSUS_MAX_PENDING_MESSAGES`, `OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS`, `OAK_ADMISSION_ENVELOPE` (`both` or `required`).
+  `OAK_CONSENSUS_MAX_PENDING_MESSAGES`, `OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS`, `OAK_PROPOSAL_HARD_MAX_PENDING`
+  (`hard.max.pending.proposals`), `OAK_PROPOSAL_PAYLOAD_SPILL_MAX_BYTES` (`payload.spill.max.bytes`),
+  `OAK_ADMISSION_ENVELOPE` (`both` or `required`). Durability: `OAK_FILESTORE_FLUSH_INTERVAL_MS` (FileStore
+  `flush.interval.ms`; a member votes durable after a flush).
 - HTTP rate limiting: `OAK_RATE_LIMIT_ENABLED` (mock default `false`), `OAK_RATE_LIMIT_REQUESTS_PER_SECOND`,
   `OAK_RATE_LIMIT_BURST_SIZE`, `OAK_RATE_LIMIT_GLOBAL_RPS`, `OAK_RATE_LIMIT_WRITE_RPS`.
 - Aeron cluster: `OAK_CLUSTER_ENV`, `OAK_CLUSTER_SESSION_TIMEOUT_SECONDS`, `OAK_CLUSTER_MAX_CONCURRENT_SESSIONS`,
+  `OAK_CLUSTER_SNAPSHOT_INTERVAL_MS`, `OAK_CLUSTER_SNAPSHOT_ENTRY_INTERVAL` (`snapshotIntervalMs`, `snapshotEntryInterval`),
   `OAK_HEALTH_PEER_PROBE_MODE`, `OAK_CONSENSUS_INGRESS_AUTH`, `AERON_SOCKET_SNDBUF` / `AERON_SOCKET_RCVBUF`.
 - Security: `OAK_VALIDATOR_AUTH_TOKEN` (see [Validator API token](#validator-api-token)),
   `OAK_VALIDATOR_AUTH_REQUIRED`, `OAK_CONSENSUS_VERIFY_SIGNATURES_ON_APPLY`, `VALIDATOR_WALLET_PASSPHRASE`.
@@ -285,7 +289,7 @@ other.
 - `OAK_CONSENSUS_JAR` (absolute path of the consensus jar every member runs; default: the workspace jar `jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar`, copied read-only to `<root>/jars/oak-segment-consensus-<source revision>-<sha256 prefix>.jar` with a `.provenance` sidecar when the jar is stamped, so a later build never changes what running members run; recorded with its sha256 in the launch record)
 - `FED_3X2_ROOT` (federation topology root, default `$HOME/oak-chain-federation/3x2`; never at or under `$HOME/oak-chain`)
 - `FED_3X2_B_GC` (federation cluster B only: `test` or `OAK_GC_<NAME>=<value>` settings; recorded in B's launch record. Set the same value when restarting a B member with `member.sh` under `config/fed-3x2-cluster-b.env`: `member.sh` refuses `OAK_GC_*` that differ from the record)
-- The validator configuration variables of [Validator configuration](#validator-configuration); the sharding, federation and GC ones are persisted in the launch record
+- The validator configuration variables of [Validator configuration](#validator-configuration); the sharding, federation, GC, queue-limit (`OAK_CONSENSUS_MAX_PENDING_MESSAGES`, `OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS`, `OAK_PROPOSAL_HARD_MAX_PENDING`, `OAK_PROPOSAL_PAYLOAD_SPILL_MAX_BYTES`), durability (`OAK_PROPOSAL_PERSISTENCE_ENABLED`, `OAK_FILESTORE_FLUSH_INTERVAL_MS`) and snapshot (`OAK_CLUSTER_SNAPSHOT_*`) ones are persisted in the launch record
 - `EXTRA_JAVA_OPTS` (JVM options only; persisted in the launch record)
 - `MONITOR_INTERVAL_SECONDS` (default: `30` for `mock-scale-staircase-monitor.sh`)
 - `MONITOR_TIMEOUT_SECONDS` (default: `0` for `mock-scale-staircase-monitor.sh`, disabled)
