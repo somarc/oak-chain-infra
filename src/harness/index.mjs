@@ -39,6 +39,7 @@ const PARAM_OPTIONS = {
   'max-interval-seconds': 'maxIntervalSeconds',
   'max-writes': 'maxWrites',
   'min-interval-seconds': 'minIntervalSeconds',
+  'pause-limit-seconds': 'pauseLimitSeconds',
   'pause-seconds': 'pauseSeconds',
   'queue-seconds': 'queueSeconds',
   'resources-seconds': 'resourcesSeconds',

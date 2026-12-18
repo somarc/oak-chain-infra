@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 import { BASE_PORT, consensusCluster as destructiveCluster, PORTS } from '../fixtures/fake-consensus-cluster.mjs';
 import { STATUS } from '../src/harness/evidence.mjs';
-import { bootstrapPath, refusalLine } from '../src/harness/destructive-scenarios.mjs';
+import { bootstrapPath, pauseLimitMs, refusalLine } from '../src/harness/destructive-scenarios.mjs';
 import { createFaultController, FAULT_ACTIONS } from '../src/harness/faults.mjs';
 import { evaluateResources, GUARD_DEFAULTS, startGuard } from '../src/harness/guard.mjs';
 import { formatSummary, listCampaigns, loadSuite, runCampaign, runSuite } from '../src/harness/index.mjs';
@@ -350,6 +350,65 @@ test('d5-crash-windows fails when a write commits without a quorum, and when a c
     assert.equal(rows['D5-04 post-commit.no-premature-commit'], 'FAIL', 'reported COMMITTED, then gone');
   });
 });
+
+test('d5-crash-windows D5-02: a leader that checks quorum first refuses the write with a governed 503; no operation, no effect, digest unchanged', async () => withRoot(async (root) => {
+  const cluster = destructiveCluster(root, { refuseWithoutQuorum: true, voteDelayMs: 400 });
+  const { dir, formatted, result, rows } = await run(root, cluster, 'd5-crash-windows', { windows: 'processing' });
+  assert.equal(result.summary.status, STATUS.PASS, formatted);
+  for (const row of ['processing.refused-without-quorum', 'processing.no-operation', 'processing.digest-unchanged', 'processing.pause-1', 'processing.pause-2', 'processing.resume-1', 'processing.resume-2']) {
+    assert.equal(rows[`D5-02 ${row}`], 'PASS', row);
+  }
+  assert.equal(rows['D5-02 processing.window-reached'], 'UNKNOWN', 'recorded as a diagnostic: the window cannot be opened this way');
+  assert.equal(rows['D5-05 history.rejected-no-effect'], 'PASS');
+  assert.equal(rows['D5-02 member-0.kill'], undefined, 'no crash after a refusal');
+  assert.ok(!cluster.faultLog.some((entry) => entry.startsWith('kill')));
+  const record = JSON.parse(await readFile(path.join(dir, 'windows', 'D5-02-processing.json'), 'utf8'));
+  assert.equal(record.state, 'REFUSED');
+  assert.equal(record.refusal.code, 'service_unavailable');
+}));
+
+test('d5-crash-windows D5-02 fails when the no-quorum refusal names no code', async () => withRoot(async (root) => {
+  const { result, rows } = await run(root, destructiveCluster(root, { refuseWithoutQuorum: 'uncoded', voteDelayMs: 400 }), 'd5-crash-windows', { windows: 'processing' });
+  assert.equal(rows['D5-02 processing.refused-without-quorum'], 'FAIL');
+  assert.equal(result.summary.status, STATUS.FAIL);
+}));
+
+test('crash-window pauses are capped under Aeron\'s 10 s service interval; every follower is released at once and stays stopped within the budget', async () => {
+  assert.equal(pauseLimitMs({}), 6_000);
+  assert.equal(pauseLimitMs({ pauseLimitSeconds: 9 }), 9_000);
+  assert.throws(() => pauseLimitMs({ pauseLimitSeconds: 9.5 }), /must stay under 9s/);
+  await withRoot(async (root) => {
+    const cluster = destructiveCluster(root);
+    const { formatted, result } = await run(root, cluster, 'd5-crash-windows', { 'pause-limit-seconds': '12', windows: 'durability-pending' });
+    assert.equal(result.summary.status, STATUS.FAIL);
+    assert.match(formatted, /pauseLimitSeconds is 12/);
+    assert.equal(cluster.calls.length, 0, 'refused before any request');
+  });
+  await withRoot(async (root) => {
+    const cluster = destructiveCluster(root, { refuseWithoutQuorum: true, voteDelayMs: 400 });
+    const { dir, formatted, result, rows } = await run(root, cluster, 'd5-crash-windows', { windows: 'durability-pending' });
+    assert.equal(result.summary.status, STATUS.PASS, formatted);
+    assert.equal(rows['D5-03 durability-pending.window-reached'], 'PASS');
+    const record = JSON.parse(await readFile(path.join(dir, 'windows', 'D5-03-durability-pending.json'), 'utf8'));
+    const resumes = record.timeline.filter((entry) => entry.event === 'resume');
+    assert.equal(resumes.length, 2);
+    assert.ok(resumes.every((entry) => entry.pausedMs <= 6_000 && entry.survived), JSON.stringify(resumes));
+    const kill = record.timeline.findIndex((entry) => entry.event === 'kill.begin');
+    const end = record.timeline.findIndex((entry) => entry.event === 'kill.end');
+    assert.ok(record.timeline.slice(kill, end).filter((entry) => entry.event === 'resume').length === 2, 'both followers resumed right after the kill, before the down check');
+  });
+});
+
+test('d5-crash-windows: a follower that fail-stops on resume is recorded, restarted like a supervisor, and the cluster settles for the next campaign', async () => withRoot(async (root) => {
+  const cluster = destructiveCluster(root, { failStopAfterMs: 100, refuseWithoutQuorum: true, voteDelayMs: 400 });
+  const { formatted, rows } = await run(root, cluster, 'd5-crash-windows', { windows: 'durability-pending' });
+  const failed = Object.entries(rows).filter(([key, status]) => /durability-pending\.resume-/.test(key) && status === 'FAIL');
+  assert.ok(failed.length >= 1, formatted);
+  assert.ok(cluster.faultLog.filter((entry) => entry.startsWith('start')).length >= 2, 'the old leader and the fail-stopped follower were started');
+  assert.equal(rows['D5-03 settled.durability-pending.after-recovery'], 'PASS', formatted);
+  assert.equal(rows['D5-05 settled.final'], 'PASS');
+  assert.ok(cluster.members.every((member) => member.up && !member.paused), 'every member up for the post-campaign settle');
+}));
 
 // ---------------------------------------------------------------------------------------
 // R6-03 / R6-04 / R6-05

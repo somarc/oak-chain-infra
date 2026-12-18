@@ -36,7 +36,8 @@ async function bodyFields(body) {
 export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
   const k = {
     bootstrapDropsDeletes: false, commitDelayMs: 10, commitSpacingMs: 0, commitWithoutQuorum: false, corruptStart: 'refuse', generic500: false,
-    hardCap: 100_000, limits: { backpressure: 1_000, hard: 128, maxPending: 32, spill: 64 * 1024 * 1024 }, loseCommittedOnCrash: false,
+    failStopAfterMs: undefined, hardCap: 100_000, limits: { backpressure: 1_000, hard: 128, maxPending: 32, spill: 64 * 1024 * 1024 }, loseCommittedOnCrash: false,
+    refuseWithoutQuorum: false,
     skipDeletesOn: null, snapshotEvery: 0, stuckQueue: false, voteDelayMs: 20, ...knobs,
   };
   const members = [0, 1, 2].map((id) => ({
@@ -206,6 +207,11 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
       const { fields, file } = await bodyFields(init.body);
       const wallet = String(fields.walletAddress).toLowerCase();
       if (!registered.has(wallet)) return json({ code: 'wallet_not_registered' }, 403);
+      // The validator checks quorum before admission (real run, jar 0feb542bb8): 503 service_unavailable.
+      if (k.refuseWithoutQuorum && members.filter((other) => other.id !== leader && available(other)).length === 0) {
+        const body = { error: 'Cluster unhealthy: no_quorum. Please retry in a few seconds.', status: 503, success: false };
+        return json(k.refuseWithoutQuorum === 'uncoded' ? body : { code: 'service_unavailable', ...body }, 503);
+      }
       const proposalId = String(fields.proposalId).toLowerCase();
       if (member.applied.has(proposalId) || queue.has(proposalId)) return json({ answeredFrom: 'replicated-state', code: 'duplicate_proposal' }, 409);
       const pending = [...queue.values()].filter((entry) => !entry.acked).length;
@@ -312,9 +318,18 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
       if (action === 'pause') {
         if (!members[id].up) return { exitCode: 1, member: id };
         members[id].paused = true;
+        members[id].pausedAt = Date.now();
         return { exitCode: 0, member: id, pidAfter: process.pid };
       }
       if (action === 'resume') {
+        // Aeron liveness: a member stopped longer than the service interval fail-stops once resumed.
+        if (k.failStopAfterMs !== undefined && members[id].paused && Date.now() - members[id].pausedAt > k.failStopAfterMs) {
+          resume(id);
+          logLine(id, 'ERROR AeronClusterFailureCoordinator - ConductorServiceTimeoutException: FATAL - service interval exceeded: timeout=10s');
+          down(id);
+          elect();
+          return { exitCode: 0, member: id, pidAfter: null };
+        }
         resume(id);
         return { exitCode: 0, member: id, pidAfter: process.pid };
       }

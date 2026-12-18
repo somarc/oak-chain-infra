@@ -58,8 +58,49 @@ function destructiveContext(base, params) {
   const ctx = { ...historyContext(base, params), ...faultContext(base, params) };
   ctx.storeOps = base.storeOps ?? createStoreOps(base.target, { env: base.env, run: base.run });
   ctx.paused = new Set();
+  ctx.pausedAt = new Map();
+  ctx.pauseLimitMs = pauseLimitMs(params);
   ctx.electionMs = Number(params.electionSeconds ?? 90) * 1_000;
   return ctx;
+}
+
+// Aeron's liveness bound: a member SIGSTOPped longer than the cluster's service interval (10 s) fail-stops
+// when it is resumed ("ConductorServiceTimeoutException: FATAL - service interval exceeded", then
+// AeronClusterFailureCoordinator shuts it down; real run, jar 0feb542bb8). Every pause in these campaigns is
+// therefore budgeted: at most `pauseLimitSeconds` (default 6 s, refused above 9 s) from a member's SIGSTOP
+// to its SIGCONT, kill and resume included (PAUSE_RESERVE_MS is kept back for them).
+export const AERON_SERVICE_INTERVAL_MS = 10_000;
+export const PAUSE_RESERVE_MS = 1_500;
+export function pauseLimitMs(params = {}) {
+  const seconds = Number(params.pauseLimitSeconds ?? 6);
+  if (!(seconds > 0) || seconds * 1_000 > AERON_SERVICE_INTERVAL_MS * 0.9) {
+    throw new Error(`pauseLimitSeconds is ${seconds}; a pause must stay under ${AERON_SERVICE_INTERVAL_MS * 0.9 / 1_000}s (Aeron's ${AERON_SERVICE_INTERVAL_MS / 1_000}s service interval fail-stops a longer-paused member)`);
+  }
+  return seconds * 1_000;
+}
+
+// Milliseconds a hold may still last before the earliest paused member reaches its budget (reserve kept back).
+export function pauseBudgetLeft(ctx, now = Date.now()) {
+  if (!ctx.pausedAt?.size) return Infinity;
+  return ctx.pauseLimitMs - (now - Math.min(...ctx.pausedAt.values())) - PAUSE_RESERVE_MS;
+}
+
+const memberAlive = async (ctx, id) => {
+  const proc = await (ctx.processState ?? processState)(ctx.target.nodes[id]);
+  return { alive: Boolean(proc.pid) && (proc.command !== undefined || proc.listenerPids?.includes(proc.pid)), pid: proc.pid ?? null };
+};
+
+// Cleanup (never a verdict): start every member whose process is gone, as a supervisor would, so the
+// suite's post-campaign settle finds all members; recorded as cleanup events.
+export async function superviseDown(ctx, label) {
+  for (const node of ctx.target.nodes) {
+    const health = await ctx.http.request(`${node.url}/health`, { timeout: 2_000 });
+    if (health.status !== 0) continue;
+    const { alive, pid } = await memberAlive(ctx, node.id);
+    if (alive) continue;
+    const result = await ctx.faults.member('start', node.id).catch((error) => ({ error: error.message, exitCode: 1 }));
+    await ctx.run.event('cleanup.start', { exitCode: result.exitCode, label, member: node.id, pidBefore: pid });
+  }
 }
 
 // Guard thresholds from the campaign (`params.guard`), e.g. { "processDeath": true }.
@@ -80,10 +121,16 @@ export async function guarded(base, params, scenarioId, body, extra = {}) {
   } catch (error) {
     if (!(error instanceof GuardAbort)) failure = error;
   } finally {
-    for (const id of [...ctx.paused]) {
-      const result = await ctx.faults.member('resume', id).catch((error) => ({ error: error.message, exitCode: 1 }));
+    const resumed = await Promise.all([...ctx.paused].map(async (id) => ({ id, result: await ctx.faults.member('resume', id).catch((error) => ({ error: error.message, exitCode: 1 })) })));
+    for (const { id, result } of resumed) {
       ctx.paused.delete(id);
+      ctx.pausedAt.delete(id);
       await ctx.run.event('cleanup.resume', { exitCode: result.exitCode, member: id });
+    }
+    // r6-snapshot-validation with repair: false leaves its refused member down on purpose.
+    if (params.superviseCleanup !== false && params.repair !== false) {
+      if (resumed.length) await sleep(2_000);
+      await superviseDown(ctx, scenarioId).catch((error) => ctx.run.event('cleanup.error', { message: error.message }));
     }
     const report = await guard.stop();
     await ctx.run.writeJson(`guard/${scenarioId}.json`, report);
@@ -106,7 +153,8 @@ export async function guarded(base, params, scenarioId, body, extra = {}) {
 export async function pauseMember(ctx, scenarioId, label, id, mark) {
   const result = await ctx.faults.member('pause', id);
   ctx.paused.add(id);
-  const probe = await ctx.http.request(`${ctx.target.nodes[id].url}/health`, { timeout: 1_500 });
+  ctx.pausedAt?.set(id, Date.now());
+  const probe = await ctx.http.request(`${ctx.target.nodes[id].url}/health`, { timeout: 500 });
   mark?.('pause', { exitCode: result.exitCode, health: probe.status, member: id });
   const ok = result.exitCode === 0 && probe.status === 0;
   ctx.run.assert({
@@ -116,21 +164,49 @@ export async function pauseMember(ctx, scenarioId, label, id, mark) {
   return ok;
 }
 
-export async function resumeMember(ctx, scenarioId, label, id, mark) {
-  const result = await ctx.faults.member('resume', id);
-  ctx.paused.delete(id);
-  const started = Date.now();
-  let status = 0;
-  while (Date.now() - started <= 30_000) {
-    status = (await ctx.http.request(`${ctx.target.nodes[id].url}/health`, { timeout: 2_000 })).status;
-    if (status === 200) break;
-    await sleep(500);
+// SIGCONT every paused member at once (a sequential wait would keep the others stopped past Aeron's
+// liveness bound), then each must answer /health again (any status: with its leader killed a follower
+// answers 503 until the election) and keep its pid. A member whose process is gone fail-stopped: the
+// row fails and it is restarted as a supervisor would (member.sh start), so the run can continue.
+export async function resumeAll(ctx, scenarioId, label, mark, ids = [...ctx.paused]) {
+  const before = new Map(await Promise.all(ids.map(async (id) => [id, (await memberAlive(ctx, id)).pid])));
+  const results = await Promise.all(ids.map(async (id) => {
+    const pausedMs = ctx.pausedAt?.has(id) ? Date.now() - ctx.pausedAt.get(id) : null;
+    const result = await ctx.faults.member('resume', id);
+    ctx.paused.delete(id);
+    ctx.pausedAt?.delete(id);
+    return { id, pausedMs, result };
+  }));
+  const failStopped = [];
+  for (const { id, pausedMs, result } of results) {
+    const node = ctx.target.nodes[id];
+    const started = Date.now();
+    let status = 0;
+    let state = await memberAlive(ctx, id);
+    while (Date.now() - started <= 30_000 && state.alive && state.pid === before.get(id)) {
+      status = (await ctx.http.request(`${node.url}/health`, { timeout: 2_000 })).status;
+      if (status !== 0) break;
+      await sleep(500);
+      state = await memberAlive(ctx, id);
+    }
+    const survived = state.alive && state.pid === before.get(id) && status !== 0;
+    mark?.('resume', { exitCode: result.exitCode, health: status, member: id, pausedMs, survived });
+    ctx.run.assert({
+      assertionId: `${label}.resume-${id}`, evidence: 'timeline.ndjson', expected: `member ${id} resumed (SIGCONT) after at most ${ctx.pauseLimitMs / 1_000}s stopped, keeps its pid and answers /health within 30s`,
+      observed: `exit ${result.exitCode}; stopped ${pausedMs ?? '?'}ms; ${survived ? `/health ${status} after ${Date.now() - started}ms` : `fail-stopped (pid ${before.get(id)} → ${state.pid ?? 'none'}): restarted by the harness`}`,
+      scenarioId, status: pass(result.exitCode === 0 && survived),
+    });
+    if (!survived && !state.alive) failStopped.push(id);
   }
-  mark?.('resume', { exitCode: result.exitCode, health: status, member: id });
-  ctx.run.assert({
-    assertionId: `${label}.resume-${id}`, evidence: 'timeline.ndjson', expected: `member ${id} resumed (SIGCONT) and answers /health within 30s`,
-    observed: `exit ${result.exitCode}; /health ${status} after ${Date.now() - started}ms`, scenarioId, status: pass(result.exitCode === 0 && status === 200),
-  });
+  for (const id of failStopped) {
+    await ctx.run.event('member.fail-stopped', { label, member: id });
+    await restartMember(ctx, scenarioId, id);
+  }
+  return { failStopped };
+}
+
+export async function resumeMember(ctx, scenarioId, label, id, mark) {
+  return resumeAll(ctx, scenarioId, label, mark, [id]);
 }
 
 const leaderAndFollowers = (ctx, leader) => {
@@ -225,7 +301,7 @@ async function holdWindow(ctx, name, { followers, leaderUrl, mark, op, params, s
   }
   if (name === 'processing') {
     let since = null;
-    while (Date.now() - started <= deadlineMs) {
+    while (Date.now() - started <= deadlineMs && pauseBudgetLeft(ctx) > 0) {
       const view = await look();
       if (committedView(view) || view.onHead) {
         mark('window.violated', view);
@@ -245,10 +321,10 @@ async function holdWindow(ctx, name, { followers, leaderUrl, mark, op, params, s
       }
       await sleep(pollMs);
     }
-    return { appliedOnLeader: false, how: `no stable PROCESSING view within ${deadlineMs / 1_000}s`, reached: false, sawCommitted: false, views };
+    return { appliedOnLeader: false, how: `no stable PROCESSING view within ${Math.round((Date.now() - started) / 100) / 10}s (pause budget ${ctx.pauseLimitMs / 1_000}s)`, reached: false, sawCommitted: false, views };
   }
-  // durability-pending
-  while (Date.now() - started <= deadlineMs) {
+  // durability-pending (one follower already paused: bounded by its pause budget)
+  while (Date.now() - started <= deadlineMs && pauseBudgetLeft(ctx) > 0) {
     const view = await look();
     if (committedView(view)) {
       mark('window.missed', view);
@@ -257,9 +333,14 @@ async function holdWindow(ctx, name, { followers, leaderUrl, mark, op, params, s
     if (view.onHead) {
       mark('applied-on-leader', view);
       await pauseMember(ctx, scenarioId, name, followers[0], mark);
+      const hold = Math.min(holdMs, pauseBudgetLeft(ctx));
+      if (hold < Math.min(holdMs, 300)) {
+        mark('window.budget', { hold });
+        return { appliedOnLeader: true, how: `applied on the leader head, but only ${Math.max(0, hold)}ms of the ${ctx.pauseLimitMs / 1_000}s pause budget left to hold`, reached: false, sawCommitted: false, views };
+      }
       const holdStarted = Date.now();
       let last = view;
-      while (Date.now() - holdStarted < holdMs) {
+      while (Date.now() - holdStarted < hold) {
         last = await look();
         if (committedView(last)) {
           mark('window.missed', last);
@@ -268,11 +349,61 @@ async function holdWindow(ctx, name, { followers, leaderUrl, mark, op, params, s
         await sleep(Math.max(pollMs, 20));
       }
       mark('window.held', last);
-      return { appliedOnLeader: true, how: `applied on the leader head, durability ${last.durabilityState} (state ${last.state}) for ${holdMs}ms with both followers paused`, reached: true, sawCommitted: false, views };
+      return { appliedOnLeader: true, how: `applied on the leader head, durability ${last.durabilityState} (state ${last.state}) for ${hold}ms with both followers paused`, reached: true, sawCommitted: false, views };
     }
     await sleep(pollMs);
   }
-  return { appliedOnLeader: false, how: `the node never reached the leader head within ${deadlineMs / 1_000}s`, reached: false, sawCommitted: false, views };
+  return { appliedOnLeader: false, how: `the node did not reach the leader head within ${Math.round((Date.now() - started) / 100) / 10}s (pause budget ${ctx.pauseLimitMs / 1_000}s)`, reached: false, sawCommitted: false, views };
+}
+
+// D5-02 on a validator whose admission checks quorum first: with both followers paused the leader refuses
+// the write (503 service_unavailable, "Cluster unhealthy: no_quorum"; real run, jar 0feb542bb8), so the
+// processing window cannot be opened by pausing followers. The refusal is then the contract: governed (503
+// with a code), no operation created on any member, no effect (the history check), digest unchanged.
+// No other deterministic way to crash the leader between admission and log commit exists over HTTP and
+// signals: once admitted, the command is appended and replicated within the packing window while the
+// followers are running, so pausing them after the 202 is a race (D5-01 already covers "either outcome").
+async function refusedWithoutQuorum(ctx, { all, digestBefore, mark, name, op, row, sid, timeline }) {
+  mark('refused', { code: row.errorCode, http: row.httpStatus });
+  if (ctx.paused.size) await resumeAll(ctx, sid, name, mark);
+  ctx.run.assert({
+    assertionId: `${name}.refused-without-quorum`, evidence: 'ledger.ndjson', expected: 'with both followers paused the leader refuses admission with a governed 503 naming a code (no quorum)',
+    observed: `http ${row.httpStatus}${row.errorCode ? ` ${row.errorCode}` : ''}: ${brief(row.body, 200)}`, scenarioId: sid,
+    status: pass(row.httpStatus === 503 && Boolean(row.errorCode)),
+  });
+  ctx.run.assert({
+    assertionId: `${name}.refusal-names-quorum`, evidence: 'ledger.ndjson', expected: 'the refusal names the missing quorum (no_quorum)', kind: 'diagnostic',
+    observed: brief(row.body, 200), scenarioId: sid, status: pass(/no_quorum|quorum/i.test(String(row.body))),
+  });
+  ctx.run.assert({
+    assertionId: `${name}.window-reached`, evidence: `windows/${sid}-${name}.json`, expected: 'the leader admits the write with both followers paused, opening the PROCESSING window', kind: 'diagnostic',
+    note: 'admission checks quorum before the queue: the processing window cannot be opened by pausing followers', observed: 'refused at admission', scenarioId: sid, status: STATUS.UNKNOWN,
+  });
+  const settled = await gateSettled(ctx, sid, `${name}.after-refusal`, { deadlineMs: ctx.recoveryMs });
+  await sleep(1_000);
+  const known = [];
+  for (const node of ctx.target.nodes) {
+    const response = await ctx.http.request(`${node.url}/v1/proposals/${encodeURIComponent(op.id)}/status`);
+    if (response.status !== 404) known.push(`${node.id}: status http ${response.status}`);
+  }
+  if (settled.settled) {
+    const status = await ctx.http.request(`${settled.leader.url}/v1/ops/operations/${encodeURIComponent(op.id)}`);
+    if (status.status !== 404) known.push(`leader ops http ${status.status}`);
+  }
+  ctx.run.assert({
+    assertionId: `${name}.no-operation`, evidence: 'ledger.ndjson', expected: 'the refused proposal is known to no member (/v1/proposals/{id}/status and the leader\'s /v1/ops/operations/{id} answer 404)',
+    observed: known.length ? known.join('; ') : `unknown on members ${all.join(',')}`, scenarioId: sid, status: settled.settled ? pass(known.length === 0) : STATUS.UNKNOWN,
+  });
+  const after = settled.settled ? await digestGate(ctx, sid, `${name}.after`) : null;
+  const digestOf = (comparison) => (comparison && !comparison.unknown.length && comparison.equal ? Object.values(comparison.digests)[0] : null);
+  ctx.run.assert({
+    assertionId: `${name}.digest-unchanged`, evidence: 'exports/', expected: 'the strict digest after the refusal equals the one before the followers were paused',
+    observed: digestOf(digestBefore) && digestOf(after) ? (digestOf(digestBefore) === digestOf(after) ? `identical ${digestOf(after).slice(0, 16)}…` : 'differs') : 'a digest is missing', scenarioId: sid,
+    status: digestOf(digestBefore) && digestOf(after) ? pass(digestOf(digestBefore) === digestOf(after)) : STATUS.UNKNOWN,
+  });
+  const record = { expect: 'refused', name, outcome: op.outcome, proposalId: op.id, refusal: { body: row.body, code: row.errorCode, http: row.httpStatus }, scenarioId: sid, state: 'REFUSED', timeline };
+  await ctx.run.writeJson(`windows/${sid}-${name}.json`, record);
+  return record;
 }
 
 async function crashWindow(ctx, name, { organization, params, signer }) {
@@ -289,6 +420,8 @@ async function crashWindow(ctx, name, { organization, params, signer }) {
   let held = null;
   let op = null;
   let row = null;
+  // D5-02: the strict digest before the followers are paused, to prove a refused admission changed nothing.
+  const digestBefore = name === 'processing' ? await digestGate(ctx, sid, `${name}.before`) : null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     ctx.checkpoint();
     const pauseFirst = spec.pause === 'both' ? followers : (spec.pause === 'one' ? [followers[1]] : []);
@@ -306,19 +439,23 @@ async function crashWindow(ctx, name, { organization, params, signer }) {
     op.values = expectedValues({ id: op.id, message, organization, signer });
     ctx.history.push(op);
     mark('answered', { attempt, http: row.httpStatus, proposalId: op.id });
+    if (!accepted && name === 'processing' && row.httpStatus !== 0) {
+      return refusedWithoutQuorum(ctx, { all, digestBefore, mark, name, op, row, sid, timeline });
+    }
     if (!accepted) {
       ctx.run.assert({
         assertionId: `${name}.accepted`, evidence: 'ledger.ndjson', expected: 'the write is accepted (202) by the leader', observed: `http ${row.httpStatus} ${brief(row.body, 160)}`,
         scenarioId: sid, status: row.httpStatus === 0 ? STATUS.UNKNOWN : STATUS.FAIL,
       });
-      for (const id of [...ctx.paused]) await resumeMember(ctx, sid, name, id, mark);
+      if (ctx.paused.size) await resumeAll(ctx, sid, name, mark);
       return { name, skipped: 'not accepted', timeline };
     }
     held = await holdWindow(ctx, name, { followers, leaderUrl: pre.leader.url, mark, op, params, scenarioId: sid });
     mark('window', { attempt, how: held.how, reached: held.reached });
     if (held.reached || held.violated || attempt === attempts) break;
-    // Missed (durability ACKED first): let this proposal finish normally and try again with a new one.
-    for (const id of [...ctx.paused]) await resumeMember(ctx, sid, name, id, mark);
+    // Missed (durability ACKED first, or the pause budget ran out): let this proposal finish normally and
+    // try again with a new one.
+    if (ctx.paused.size) await resumeAll(ctx, sid, name, mark);
     await settle(ctx, op);
     await gateSettled(ctx, sid, `${name}.retry-${attempt}`, { deadlineMs: ctx.recoveryMs });
   }
@@ -330,11 +467,18 @@ async function crashWindow(ctx, name, { organization, params, signer }) {
     status: held.reached ? STATUS.PASS : (held.violated ? STATUS.FAIL : STATUS.UNKNOWN),
   });
 
-  // The crash: SIGKILL the leader, then release the followers.
+  // The crash: SIGKILL the leader (member.sh returns once the process is gone), release every paused
+  // follower at once, then confirm the leader is down.
   mark('kill.begin');
-  const killed = await injectStop(ctx, sid, leader, 'kill');
-  mark('kill.end', { down: killed });
-  for (const id of [...ctx.paused]) await resumeMember(ctx, sid, name, id, mark);
+  const kill = await ctx.faults.member('kill', leader);
+  if (ctx.paused.size) await resumeAll(ctx, sid, name, mark);
+  const down = await waitMemberDown(ctx.http, ctx.target.nodes[leader], { deadlineMs: 60_000 });
+  const killed = kill.exitCode === 0 && down.down;
+  mark('kill.end', { down: down.down });
+  ctx.run.assert({
+    assertionId: `member-${leader}.kill`, evidence: 'timeline.ndjson', expected: `member ${leader} SIGKILLed: pid gone, port closed`,
+    observed: `exit ${kill.exitCode}; down=${down.down} after ${down.elapsedMs}ms (${brief(down.last, 120)})`, scenarioId: sid, status: pass(killed),
+  });
   const gap = timeline.find((entry) => entry.event === 'kill.begin').at - Math.round(op.answeredAt);
   ctx.run.assert({
     assertionId: `${name}.timing`, evidence: `windows/${sid}-${name}.json`, expected: 'timing of the crash recorded (ms after the 202)', kind: 'diagnostic',
