@@ -634,7 +634,20 @@ build_consensus_jars() {
   (
     cd "$jr_oak_dir"
     mvn -pl "$build_targets" -am package -DskipTests "${stamp[@]+"${stamp[@]}"}"
-  )
+  ) || return $?
+
+  # The stamp names the checkout as it was when the build started; a checkout that moved or changed while Maven ran
+  # (a pull, a branch switch, an edit) may have been compiled in, so the stamp would not describe the jar.
+  if [ "${#stamp[@]}" -gt 0 ]; then
+    local revision_after dirty_after=false
+    revision_after="$(git -C "$jr_oak_dir" rev-parse --verify -q HEAD 2>/dev/null || echo none)"
+    [ -z "$(git -C "$jr_oak_dir" status --porcelain 2>/dev/null)" ] || dirty_after=true
+    if [ "$revision_after" != "$revision" ] || [ "$dirty_after" != "$dirty" ]; then
+      echo "❌ jackrabbit-oak changed during the build (${revision:0:10}$([ "$dirty" = "true" ] && echo ' dirty') → ${revision_after:0:10}$([ "$dirty_after" = "true" ] && echo ' dirty')):"
+      echo "   the jar's stamp would not describe its classes. Nothing was staged or launched; rebuild from a quiet checkout."
+      return 1
+    fi
+  fi
 }
 
 consensus_jar_is_stale() {
@@ -677,7 +690,7 @@ warn_if_consensus_jar_stale() {
 warn_if_consensus_jar_stale
 
 if [ "$BUILD_ON_START" = "true" ]; then
-  build_consensus_jars
+  build_consensus_jars || exit $?
 fi
 
 # Members read every setting from <store>/config; a jar from before that would ignore --config. Refused here,
@@ -708,6 +721,8 @@ stage_workspace_jar() {
   if [ ! -f "$staged" ]; then
     mkdir -p "$CLUSTER_RUNTIME_ROOT/jars" && cp "$jar" "$staged.tmp" && chmod 0444 "$staged.tmp" \
       && mv "$staged.tmp" "$staged" || return 1
+  else
+    touch "$staged"
   fi
   if [ -n "$revision" ]; then
     printf 'source=%s dirtyFiles=%s\n' "$revision" "$([ "$dirty" = "false" ] && echo 0 || echo unknown)" > "$staged.provenance"
@@ -716,8 +731,26 @@ stage_workspace_jar() {
   export OAK_CONSENSUS_JAR_SHA256="$sha"
   echo "• Consensus JAR: $jar staged as $staged (sha256 $sha${revision:+, source ${revision:0:10}}$([ "$dirty" = "true" ] && echo ', uncommitted changes'))"
 }
-if [ -z "${OAK_CONSENSUS_JAR:-}" ] && ! stage_workspace_jar "$launch_jar"; then
-  exit 1
+
+# Staged jars pile up, one per build. After staging, keep the jar being launched, the most recently staged one before
+# it (rollback) and the jar the launch record names (members still running, or restarted by member.sh, run it);
+# delete older jars named oak-segment-consensus-<rev>-<sha12>.jar and their provenance. Other names are never touched.
+prune_staged_jars() {
+  local keep="$1" recorded jar previous=""
+  recorded="$(oak_launch_record_get "$PID_DIR/cluster-launch.env" OAK_CONSENSUS_JAR || true)"
+  while IFS= read -r jar; do
+    [[ "$(basename "$jar")" =~ ^oak-segment-consensus-[0-9a-f]{7,10}-[0-9a-f]{12}\.jar$ ]] || continue
+    [ "$jar" != "$keep" ] && [ "$jar" != "$recorded" ] || continue
+    if [ -z "$previous" ]; then
+      previous="$jar"
+      continue
+    fi
+    rm -f "$jar" "$jar.provenance" && echo "  - Removed older staged jar $(basename "$jar")"
+  done < <(ls -1t "$CLUSTER_RUNTIME_ROOT"/jars/oak-segment-consensus-*-*.jar 2>/dev/null || true)
+}
+if [ -z "${OAK_CONSENSUS_JAR:-}" ]; then
+  stage_workspace_jar "$launch_jar" || exit 1
+  prune_staged_jars "$OAK_CONSENSUS_JAR"
 fi
 
 ensure_cluster_wallet
