@@ -238,9 +238,11 @@ test('start-cluster.sh records the store by name only and refuses to relaunch a 
     const record = path.join(root, 'pids/cluster-launch.env');
     await writeFile(record, '# old\nOAK_CLUSTER_SIZE=3\nOAK_BLOB_BACKEND=aws\nOAK_BLOB_AWS_BUCKET=recorded\nOAK_BLOB_AWS_REGION=us-east-1\nOAK_BLOB_AWS_ENDPOINT=\n');
     const port = await freePort();
+    const jar = path.join(dir, 'oak-segment-consensus.jar');
+    await writeFile(jar, 'jar bytes org/apache/jackrabbit/oak/segment/consensus/config/ValidatorConfiguration.class');
     const env = cleanEnv({
       CLUSTER_RUNTIME_ROOT: root, HOME: dir, OAK_VALIDATOR_HTTP_BASE_PORT: String(port), AERON_CLUSTER_BASE_PORT: '47000',
-      OPS_EDGE_WORKER_DIR: path.join(dir, 'no-edge-worker'), OPS_PROXY_PORT: String(port + 50),
+      OAK_CONSENSUS_JAR: jar, OPS_EDGE_WORKER_DIR: path.join(dir, 'no-edge-worker'), OPS_PROXY_PORT: String(port + 50),
       OAK_BLOB_BACKEND: 'aws', OAK_BLOB_AWS_ACCESS_KEY_ID: 'AKID', OAK_BLOB_AWS_SECRET_ACCESS_KEY: SECRET,
     });
     const start = (extra) => runAsync([path.join(tree, 'lifecycle/start-cluster.sh'), '--no-caffeinate', '--no-watchdog', '--no-load-observer', '--wait-seconds', '0'], { ...env, ...extra });

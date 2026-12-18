@@ -282,7 +282,7 @@ other.
 - `AERON_CLUSTER_BASE_PORT` (default: `9000`)
 - `AERON_DIR_BASE` (default: `$CLUSTER_RUNTIME_ROOT/validator-N/aeron-media`)
 - `AERON_GLOBAL_TMP_CLEANUP` (default: `false`; keep it false for `3x2`)
-- `OAK_CONSENSUS_JAR` (absolute path of the consensus jar every member runs; default: workspace search; recorded with its sha256 in the launch record)
+- `OAK_CONSENSUS_JAR` (absolute path of the consensus jar every member runs; default: the workspace jar `jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar`, copied read-only to `<root>/jars/oak-segment-consensus-<source revision>-<sha256 prefix>.jar` with a `.provenance` sidecar when the jar is stamped, so a later build never changes what running members run; recorded with its sha256 in the launch record)
 - `FED_3X2_ROOT` (federation topology root, default `$HOME/oak-chain-federation/3x2`; never at or under `$HOME/oak-chain`)
 - `FED_3X2_B_GC` (federation cluster B only: `test` or `OAK_GC_<NAME>=<value>` settings; recorded in B's launch record. Set the same value when restarting a B member with `member.sh` under `config/fed-3x2-cluster-b.env`: `member.sh` refuses `OAK_GC_*` that differ from the record)
 - The validator configuration variables of [Validator configuration](#validator-configuration); the sharding, federation and GC ones are persisted in the launch record
