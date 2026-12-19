@@ -198,6 +198,15 @@ export function buildValidatorConfig(launcher = {}, env = {}) {
   }
 
   if (given('OAK_SHARDING_LOCAL_PREFIXES') !== null) set(PIDS.sharding, 'enabled', true);
+  // Shard and federation mounts read other clusters' routes, which answer 401 without a validator token. The clusters on
+  // one host share one token (lifecycle/lib/validator-auth.sh): the value 'validator' sends it, as a reference. Opt-in:
+  // a jar without these properties (jackrabbit-oak before c02304f182 / 044586cf58) refuses them.
+  for (const [name, pid, property] of [['OAK_SHARDING_REMOTE_TOKEN', PIDS.sharding, 'remote.token'], ['OAK_FEDERATION_MOUNT_TOKEN', PIDS.federation, 'mount.token']]) {
+    const token = given(name);
+    if (token === null) continue;
+    if (token !== 'validator') throw new Error(`${name} must be 'validator' (send the shared validator token), not '${token}'`);
+    set(pid, property, envReference('OAK_VALIDATOR_AUTH_TOKEN'));
+  }
   // Credentials, as references only. The passphrase and the AWS key pair are optional (no passphrase: an
   // unsealed keystore; no key pair: the AWS SDK default chain); a connection string is required by its backend.
   set(PIDS.nodeRuntime, 'wallet.passphrase', envReference('VALIDATOR_WALLET_PASSPHRASE', true));

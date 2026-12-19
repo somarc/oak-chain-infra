@@ -51,6 +51,7 @@ const FULL_ENV = {
   OAK_SEGMENT_AWS_BUCKET: 'seg', OAK_SEGMENT_AWS_DYNAMODB_TABLE: 'locks', OAK_SEGMENT_AWS_ENDPOINT: 'https://s3.example', OAK_SEGMENT_AWS_REGION: 'eu-west-1',
   OAK_SEGMENT_AZURE_CONTAINER: 'segc', OAK_SEGMENT_AZURE_ROOT_PREFIX: 'segments', OAK_SEGMENT_BACKEND: 'azure',
   OAK_SHARDING_LOCAL_PREFIXES: '00-7f', OAK_SHARDING_REMOTE_ROUTES: '80-ff=http://127.0.0.1:8190;ab-ff=http://127.0.0.1:8290',
+  OAK_SHARDING_REMOTE_TOKEN: 'validator', OAK_FEDERATION_MOUNT_TOKEN: 'validator',
   OAK_VALIDATOR_AUTH_REQUIRED: 'true',
   OAK_CLUSTER_SNAPSHOT_ENTRY_INTERVAL: '20', OAK_CLUSTER_SNAPSHOT_INTERVAL_MS: '60000', OAK_FILESTORE_FLUSH_INTERVAL_MS: '2000',
   OAK_PROPOSAL_HARD_MAX_PENDING: '128', OAK_PROPOSAL_PAYLOAD_SPILL_MAX_BYTES: '67108864',
@@ -80,10 +81,13 @@ test('every PID and property the writer emits exists in /v1/config with the type
   assert.equal(aeron.enabled, true);
   assert.equal(aeron.ingressAuth, 'ml-dsa-65');
   assert.equal(config[PIDS.nodeRuntime]['verify.signatures.on.apply'], true, 'booleans are case-insensitive');
-  assert.deepEqual(config[PIDS.sharding], { enabled: true, 'local.prefixes': '00-7f', 'remote.routes': FULL_ENV.OAK_SHARDING_REMOTE_ROUTES });
+  assert.deepEqual(config[PIDS.sharding], {
+    enabled: true, 'local.prefixes': '00-7f', 'remote.routes': FULL_ENV.OAK_SHARDING_REMOTE_ROUTES, 'remote.token': '$[env:OAK_VALIDATOR_AUTH_TOKEN]',
+  });
   assert.equal(config[PIDS.gc]['tail.interval.ms'], 60000);
   assert.equal(config[PIDS.binaryGc]['delete.delay.ms'], 30000);
   assert.equal(config[PIDS.federation]['directory.file'], '/tmp/fed/directory.json');
+  assert.equal(config[PIDS.federation]['mount.token'], '$[env:OAK_VALIDATOR_AUTH_TOKEN]', 'a reference, never the value');
   assert.equal(config[PIDS.queue]['max.message.batch'], 25);
   assert.equal(config[PIDS.queue]['verifier.threads'], 1, 'the queue values the launchers always wrote');
   assert.equal(config[PIDS.rateLimiter].enabled, false);
@@ -122,6 +126,9 @@ test('unset or empty variables keep the defaults; bad values are refused with th
   assert.throws(() => buildValidatorConfig({ 'node-id': 'x' }, {}), /--node-id must be a whole number/);
   assert.throws(() => buildValidatorConfig({}, { OAK_CONSENSUS_INGRESS_AUTH: 'on' }), /OAK_CONSENSUS_INGRESS_AUTH must be off or ml-dsa-65, not 'on'/);
   assert.throws(() => buildValidatorConfig({}, { OAK_CLUSTER_SESSION_TIMEOUT_MINUTES: '5' }), /set OAK_CLUSTER_SESSION_TIMEOUT_SECONDS instead/);
+  assert.throws(() => buildValidatorConfig({}, { OAK_FEDERATION_MOUNT_TOKEN: 'SENTINEL-TOKEN' }), /OAK_FEDERATION_MOUNT_TOKEN must be 'validator'/);
+  assert.throws(() => buildValidatorConfig({}, { OAK_SHARDING_REMOTE_TOKEN: 'SENTINEL-TOKEN' }), /OAK_SHARDING_REMOTE_TOKEN must be 'validator'/,
+    'a token value is refused (and never written): only the shared validator token is sent');
   assert.equal(buildValidatorConfig({}, { OAK_SHARDING_REMOTE_ROUTES: '00-7f=http://x' })[PIDS.sharding].enabled, undefined,
     'sharding is enabled by local prefixes only');
 });

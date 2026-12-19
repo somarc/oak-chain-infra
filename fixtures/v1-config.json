@@ -1315,6 +1315,16 @@
      "value": "",
      "source": "default",
      "changed": false
+    },
+    {
+     "id": "remote.token",
+     "name": "Remote Token",
+     "description": "Token sent as Bearer when reading the segments of the remote routes. Set it when the owning clusters require a validator token, usually $[env:OAK_VALIDATOR_AUTH_TOKEN] when they share this cluster's. Empty: mounts read without a token.",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
     }
    ]
   },
@@ -1401,6 +1411,16 @@
      "type": "Long",
      "default": 10000,
      "value": 10000,
+     "source": "default",
+     "changed": false
+    },
+    {
+     "id": "mount.token",
+     "name": "Mount Token",
+     "description": "Token sent as Bearer to other enterprises' endpoints (identity check and segment reads). Set it only when they accept it, e.g. $[env:OAK_VALIDATOR_AUTH_TOKEN] for clusters that share one token. Empty: mounts read without a token.",
+     "type": "String",
+     "default": "",
+     "configured": false,
      "source": "default",
      "changed": false
     }

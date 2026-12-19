@@ -129,6 +129,8 @@ Environment:
                                         identity; missing identities and the trusted keys file are created from the jar.
   OAK_SHARDING_LOCAL_PREFIXES / OAK_SHARDING_REMOTE_ROUTES   Wallet prefixes this cluster owns (turns sharding on) and
                                         the routes to the others (the multi-cluster config packs set them)
+  OAK_SHARDING_REMOTE_TOKEN=validator   Remote shard mounts send the shared validator token (needs sharding remote.token)
+  OAK_FEDERATION_MOUNT_TOKEN=validator  Federation mounts send it to the other enterprises (needs federation mount.token)
   OAK_FEDERATION_ENTERPRISE_ID / _MODE / _REGISTRY / _DIRECTORY_FILE / _POLL_MS / _RPC_URL   Enterprise federation
   OAK_GC_ENABLED / _TAIL_INTERVAL_MS / _FULL_INTERVAL_MS / _RETAINED_GENERATIONS / _FORCE_TIMEOUT_SECONDS /
   OAK_GC_ESTIMATION_SIZE_DELTA_BYTES / _MEMORY_THRESHOLD_PERCENT   Segment GC of every member

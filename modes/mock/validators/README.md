@@ -89,9 +89,14 @@ base port, socket buffers, wallet keystore) and these environment variables. An 
 leaves the property at the validator's default. `GET /v1/config` (`oak-chain config show`, or
 `config changed` for what differs from the defaults) shows what is in effect.
 
-- Sharding: `OAK_SHARDING_LOCAL_PREFIXES` (turns sharding on), `OAK_SHARDING_REMOTE_ROUTES`.
+- Sharding: `OAK_SHARDING_LOCAL_PREFIXES` (turns sharding on), `OAK_SHARDING_REMOTE_ROUTES`,
+  `OAK_SHARDING_REMOTE_TOKEN=validator` (remote mounts send the shared validator token; without it they get
+  401 from the other clusters' segment routes and no cluster reads another shard; needs a jar with sharding
+  `remote.token`, jackrabbit-oak c02304f182 or later).
 - Federation: `OAK_FEDERATION_ENTERPRISE_ID`, `OAK_FEDERATION_MODE`, `OAK_FEDERATION_REGISTRY`,
-  `OAK_FEDERATION_DIRECTORY_FILE`, `OAK_FEDERATION_POLL_MS`, `OAK_FEDERATION_RPC_URL`.
+  `OAK_FEDERATION_DIRECTORY_FILE`, `OAK_FEDERATION_POLL_MS`, `OAK_FEDERATION_RPC_URL`,
+  `OAK_FEDERATION_MOUNT_TOKEN=validator` (other enterprises' mounts send the shared validator token; the fed-3x2
+  pack sets it; needs a jar with federation `mount.token`, jackrabbit-oak 044586cf58 or later).
 - Segment GC: `OAK_GC_ENABLED`, `OAK_GC_TAIL_INTERVAL_MS`, `OAK_GC_FULL_INTERVAL_MS`,
   `OAK_GC_RETAINED_GENERATIONS`, `OAK_GC_FORCE_TIMEOUT_SECONDS`, `OAK_GC_ESTIMATION_SIZE_DELTA_BYTES`,
   `OAK_GC_MEMORY_THRESHOLD_PERCENT`. Binary GC: `OAK_GC_BINARY_ENABLED`, `OAK_GC_BINARY_INTERVAL_MS`,
