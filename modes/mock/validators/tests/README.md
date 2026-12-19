@@ -108,6 +108,14 @@ still routes to the same shard; roles therefore use distinct first bytes.
     routes). Needs a jar from `jackrabbit-oak` `feature/enterprise-federation`.
   - Assumes both clusters run (`../lifecycle/start-fed-3x2.sh`); never starts,
     stops or signals anything. It writes the shared directory file itself.
+  - Not yet run against genesis 2.4.0 and its record layout (jackrabbit-oak #52,
+    this repo #37). It needs a bucket/container per cluster: export
+    `FED_3X2_A_BLOB_*` and `FED_3X2_B_BLOB_*` (distinct from each other and
+    from `OAK_BLOB_*`) in the login shell first. Then, with a jar built from
+    jackrabbit-oak `trunk` at or after `95c88f6f87`:
+    `OAK_CONSENSUS_JAR=<jar> FED_3X2_B_GC=test ../lifecycle/start-fed-3x2.sh --fresh`,
+    this smoke, then `routing/federation-3x2-gc.sh`. The GC scenario reads
+    binaries through A's mount at `<record>/file/jcr:content`.
   - Phases: P0 preflight (members up, pids, one jar sha256, the launch
     record's `OAK_FEDERATION_*` and no `OAK_SHARDING_*`),
     P1 charter (one charterDigest and clusterId per cluster,
@@ -116,8 +124,8 @@ still routes to the same shard; roles therefore use distinct first bytes.
     E1 (all six members converge on one digest; content, prevDigest,
     `federated`, `localNamespaces`), P3 writes and deletes (own-namespace 202
     committed on every member, `307 wrong_cluster` with the owner's first
-    endpoint, listed writer into another namespace 202 with the wallet node's
-    `wallet` = the namespace, `403 writer_not_authorized`, `403
+    endpoint, listed writer into another namespace 202 with the namespace's
+    wallet root dated (`jcr:created`) and counted (`oak:contentCount`, `oak:totalWrites`), `403 writer_not_authorized`, `403
     namespace_unclaimed`), P4 cross-cluster reads through verified directory
     mounts, P5 directory epoch E2 (writer removed: prevDigest chains, the
     writer gets 403), P6 end state (health, pids unchanged, no unexpected
