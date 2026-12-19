@@ -29,7 +29,7 @@ import { STATUS } from './evidence.mjs';
 import { digestGate, gateSettled, logSize, validatorLog } from './fault-scenarios.mjs';
 import { sampleHostResources } from './guard.mjs';
 import {
-  answerClass, attribute, KNEE_DEFAULTS, kneeVerdict, payload, prng, requireEdgeBudget, runPaced, stepStats, walletChooser,
+  answerClass, attribute, flushFit, historyWindow, KNEE_DEFAULTS, kneeVerdict, payload, prng, requireEdgeBudget, requireHistoryBudget, runPaced, stepStats, walletChooser,
 } from './load.mjs';
 import { findLeader } from './observe.mjs';
 import { compareAcrossNodes, compareExpected, readEverywhere } from './oracle.mjs';
@@ -116,6 +116,8 @@ export function edgeSettings(configs) {
       hardMaxPending: Number(configValue(json, 'ProposalQueueTuningConfig', 'hard.max.pending.proposals')),
       maxPendingMessages: Number(configValue(json, 'ProposalQueueTuningConfig', 'max.pending.messages')),
       persistenceFlushBatch: Number(configValue(json, 'ProposalQueueTuningConfig', 'persistence.flush.batch')) || null,
+      persistenceFlushIntervalMs: Number(configValue(json, 'ProposalQueueTuningConfig', 'persistence.flush.interval.ms')) || null,
+      processedRetentionMs: Number(configValue(json, 'ProposalQueueTuningConfig', 'processed.retention.ms')) || null,
       spillMaxBytes: Number(configValue(json, 'ProposalQueueTuningConfig', 'payload.spill.max.bytes')),
     },
     verifyOnApply: configValue(json, 'NodeRuntimeTuningConfig', 'verify.signatures.on.apply'),
@@ -819,8 +821,125 @@ function hotWalletFindings(ctx, sid, run) {
   });
 }
 
+// ---------------------------------------------------------------------------------------
+// S6 history: one steady rate for many minutes, reported per window. The leader keeps every proposal
+// of the processed retention window (processed.retention.ms, 10 min) and re-serializes all of them on
+// each queue-persistence flush, inline on whichever thread trips the flush batch (an HTTP request, a
+// verifier, the durability callback) or on the flusher thread every interval. This stage separates time
+// from rate: at a constant rate, does the flush outgrow its interval, what waits for it, and does the
+// cost plateau once the retention window is full? The traffic stops early only on an ungoverned answer,
+// more than half refused, or commit p95 above 30 s (or the guard, or STOP).
+
+export async function edgeHistory(base, params) {
+  const sid = 'E6';
+  const rate = Number(params.rate ?? 60);
+  const durationSeconds = Number(params.durationSeconds ?? 720);
+  const windowSeconds = Number(params.windowSeconds ?? 60);
+  const budget = requireHistoryBudget({
+    durationSeconds, inFlight: Number(params.maxInFlight ?? 64), messageBytes: Number(params.messageBytes ?? 128), rate, wallets: Number(params.wallets ?? 128), windowSeconds,
+  });
+  const severe = { commitP95Ms: Number(params.severeCommitP95Ms ?? 30_000), refusalFraction: Number(params.severeRefusalFraction ?? 0.5) };
+  await stage(base, { wallets: 128, ...params, rates: [rate], stepSeconds: Math.min(windowSeconds, 120) }, sid, {
+    after: async (ctx, run) => historyFindings(ctx, sid, run, { durationSeconds, rate }),
+    title: `E6 history: ${rate} writes/s for ${durationSeconds} s`,
+    body: async (ctx, run) => {
+      const unlimited = run.settings.every((entry) => !entry.rateLimit.enabled);
+      ctx.run.assert({
+        assertionId: 'limiter.off', evidence: `edge/${sid}-settings.json`, expected: 'the rate limiter is disabled on every member',
+        observed: run.settings.map((entry) => `${entry.id}: ${entry.rateLimit.enabled ? 'on' : 'off'}`).join(' '), scenarioId: sid, status: pass(unlimited),
+      });
+      if (!unlimited) return false;
+      const signers = loadSigners(ctx, 'E6', run.plan.wallets);
+      if (!(await registerLoadWallets(ctx, sid, signers))) return false;
+      const choose = walletChooser(run.random, signers.length, run.plan.distribution);
+      const organization = `edge-e6-${ctx.run.id.slice(-4)}`;
+      for (let index = 0; index < budget.windows; index += 1) {
+        const seconds = Math.min(windowSeconds, durationSeconds - index * windowSeconds);
+        const step = await runPhase(ctx, { ...run, choose, index, label: `E6@${rate}/m${String(index + 1).padStart(2, '0')}`, organization, rate, seconds, signers });
+        run.steps.push(step);
+        if (step.result.stoppedEarly) break;
+        const refused = step.stats.sent ? (step.stats.governed + step.stats.other) / step.stats.sent : 0;
+        const reason = step.verdict.reasons.some((entry) => entry.kind === 'errors') ? 'ungoverned answers'
+          : (refused > severe.refusalFraction ? `${Math.round(refused * 100)}% refused` : (step.stats.commitLatencyMs.p95 > severe.commitP95Ms ? `commit p95 ${step.stats.commitLatencyMs.p95} ms` : null));
+        if (reason) {
+          await ctx.run.event('edge.history.stopped', { reason, window: step.label });
+          break;
+        }
+      }
+      assertGoverned(ctx, sid, run.attempts);
+      return true;
+    },
+  });
+}
+
+function historyFindings(ctx, sid, run, { durationSeconds, rate }) {
+  const leader = run.settings.find((entry) => entry.id === run.leaderId) ?? run.settings[0];
+  const intervalMs = leader?.queue?.persistenceFlushIntervalMs ?? 1_000;
+  const retentionMs = leader?.queue?.processedRetentionMs ?? 600_000;
+  const windows = run.steps.map((step) => ({
+    answer: step.final.answerLatencyMs, commit: step.final.commitLatencyMs, committedRate: step.stats.committedRate, cpu: step.cpu?.[run.leaderId] ?? null,
+    governor: step.stats.governor, healthy: step.verdict.healthy, label: step.label, reasons: step.verdict.reasons.map((reason) => reason.kind), ...historyWindow(step.samplesForStats ?? []),
+  }));
+  const allSamples = run.steps.flatMap((step) => step.samplesForStats ?? []);
+  const fit = flushFit(allSamples);
+  ctx.edgeHistory = { fit, intervalMs, retentionMs, windows };
+  const unknown = (value) => value === null || value === undefined;
+
+  ctx.run.assert({
+    assertionId: 'history.flush-cost', evidence: `edge/${sid}-history.md`, kind: 'diagnostic',
+    expected: 'the leader\'s persistence flush time does not grow with the proposals it retains (a fit near 0 µs per retained proposal)',
+    observed: fit ? `${fit.usPerProposal} µs per retained proposal over ${fit.points} samples; last flush ${windows.at(-1)?.flushLastMaxMs ?? '?'} ms at ${windows.at(-1)?.retained ?? '?'} retained` : 'no flush samples',
+    scenarioId: sid, status: fit ? pass(fit.usPerProposal < 1) : STATUS.UNKNOWN,
+  });
+  const over = windows.find((window) => Number.isFinite(window.flushLastMaxMs) && window.flushLastMaxMs > intervalMs);
+  ctx.run.assert({
+    assertionId: 'history.flush-within-interval', evidence: `edge/${sid}-history.md`, kind: 'diagnostic',
+    expected: `every persistence flush finishes within its interval (${intervalMs} ms)`,
+    observed: over ? `first over in ${over.label}: ${over.flushLastMaxMs} ms at ${over.retained ?? '?'} retained` : `slowest flush ${Math.max(...windows.map((window) => window.flushLastMaxMs ?? 0))} ms`,
+    scenarioId: sid, status: windows.every((window) => unknown(window.flushLastMaxMs)) ? STATUS.UNKNOWN : pass(!over),
+  });
+  const stalled = windows.filter((window) => Number.isFinite(window.answer.max) && window.answer.max > 100);
+  ctx.run.assert({
+    assertionId: 'history.answers-unblocked', evidence: `edge/${sid}-history.md`, kind: 'diagnostic',
+    expected: 'no HTTP answer waits on a flush: the slowest answer of every window under 100 ms',
+    observed: stalled.length ? `${stalled.length}/${windows.length} windows; worst ${Math.max(...stalled.map((window) => window.answer.max))} ms (${stalled.map((window) => `${window.label.split('/').pop()}:${window.answer.max}`).join(' ')})` : `slowest answer ${Math.max(...windows.map((window) => window.answer.max ?? 0))} ms`,
+    scenarioId: sid, status: windows.length ? pass(stalled.length === 0) : STATUS.UNKNOWN,
+  });
+  const firstP95 = windows[0]?.commit?.p95;
+  const lastP95 = windows.at(-1)?.commit?.p95;
+  ctx.run.assert({
+    assertionId: 'history.latency-stable', evidence: `edge/${sid}-history.md`, kind: 'diagnostic',
+    expected: 'at a constant rate, commit p95 of the last window within 1.5x of the first',
+    observed: `first ${firstP95 ?? '?'} ms, last ${lastP95 ?? '?'} ms (p99 ${windows[0]?.commit?.p99 ?? '?'} → ${windows.at(-1)?.commit?.p99 ?? '?'} ms)`,
+    scenarioId: sid, status: unknown(firstP95) || unknown(lastP95) ? STATUS.UNKNOWN : pass(lastP95 <= 1.5 * Math.max(firstP95, 250)),
+  });
+  const coversRetention = durationSeconds * 1_000 >= retentionMs + 120_000 && windows.length >= 3;
+  const tail = windows.slice(-2).map((window) => window.retained).filter(Number.isFinite);
+  const growth = tail.length === 2 && tail[0] > 0 ? (tail[1] - tail[0]) / tail[0] : null;
+  ctx.run.assert({
+    assertionId: 'history.plateau', evidence: `edge/${sid}-history.md`, kind: 'diagnostic',
+    expected: `once the retention window (${retentionMs / 1_000} s) is full, the retained proposals stop growing (last two windows within 5%)`,
+    observed: coversRetention ? (growth === null ? 'no retained counts' : `retained ${tail.join(' → ')} (${(growth * 100).toFixed(1)}%), ${rate}/s × ${retentionMs / 1_000} s ≈ ${Math.round((rate * retentionMs) / 1_000)} expected`) : `the run (${durationSeconds} s) does not outlast the retention window by 2 min`,
+    scenarioId: sid, status: !coversRetention || growth === null ? STATUS.UNKNOWN : pass(Math.abs(growth) <= 0.05),
+  });
+
+  const md = (value) => (value === null || value === undefined ? '–' : `${value}`);
+  const lines = [
+    `# E6 history: ${rate} writes/s for ${durationSeconds} s`, '',
+    `Flush interval ${intervalMs} ms, processed retention ${retentionMs / 1_000} s. Fit: ${fit ? `${fit.usPerProposal} µs per retained proposal (${fit.points} samples)` : 'n/a'}.`, '',
+    '| Window | Committed/s | Retained (end) | Slowest flush ms | Flushes | Persist buffer peak | In flight peak | Answer p50/p99/max ms | Commit p50/p95/p99 ms | Follower lag max ms | Leader CPU mean/max % | Governor | Healthy |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+    ...windows.map((window) => `| ${window.label} | ${md(round1(window.committedRate))} | ${md(window.retained)} | ${md(window.flushLastMaxMs)} | ${md(window.flushes)} | ${md(window.persistPendingPeak)} | ${md(window.backpressurePeak)} | ${md(window.answer.p50)}/${md(window.answer.p99)}/${md(window.answer.max)} | ${md(window.commit.p50)}/${md(window.commit.p95)}/${md(window.commit.p99)} | ${md(window.followerLagMaxMs)} | ${window.cpu ? `${window.cpu.mean}/${window.cpu.max}` : '–'} | ${Object.entries(window.governor).map(([key, value]) => `${key}:${value}`).join(' ')} | ${window.healthy ? 'yes' : `no (${window.reasons.join(', ')})`} |`),
+  ];
+  return Promise.all([
+    ctx.run.writeJson(`edge/${sid}-history.json`, ctx.edgeHistory),
+    writeFile(`${ctx.run.dir}/edge/${sid}-history.md`, `${lines.join('\n')}\n`),
+  ]);
+}
+
 export const SCENARIOS = Object.freeze({
   'edge-calibration': edgeCalibration,
+  'edge-history': edgeHistory,
   'edge-hot-wallet': edgeHotWallet,
   'edge-throughput-knee': edgeThroughputKnee,
 });

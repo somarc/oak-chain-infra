@@ -17,7 +17,8 @@ import { OUTCOME } from '../src/harness/client.mjs';
 import { edgeGuard, edgePlan, firstLogMatch, modelCheck } from '../src/harness/edge-scenarios.mjs';
 import { listCampaigns, runCampaign } from '../src/harness/index.mjs';
 import {
-  attribute, EDGE_BUDGET, kneeVerdict, latencySummary, payload, percentile, prng, requireEdgeBudget, runPaced, slopePerSecond, stepStats, walletChooser,
+  attribute, EDGE_BUDGET, flushFit, historyWindow, kneeVerdict, latencySummary, payload, percentile, prng, requireEdgeBudget, requireHistoryBudget, runPaced, slopePerSecond, stepStats,
+  walletChooser,
 } from '../src/harness/load.mjs';
 import { DISPOSABLE_MARKER } from '../src/harness/target.mjs';
 
@@ -165,6 +166,31 @@ test('attribute names the stage whose gauge crossed the threshold first', () => 
 });
 
 // ---------------------------------------------------------------------------------------
+// History (E6)
+
+test('the history budget bounds duration, windows and the whole run\'s attempts', () => {
+  assert.deepEqual(requireHistoryBudget({ durationSeconds: 720, inFlight: 64, messageBytes: 128, rate: 60, wallets: 128, windowSeconds: 60 }), { attempts: 43_200, windows: 12 });
+  assert.throws(() => requireHistoryBudget({ durationSeconds: 720, inFlight: 64, messageBytes: 128, rate: 100, wallets: 128, windowSeconds: 60 }), /planned attempts is 72000/);
+  assert.throws(() => requireHistoryBudget({ durationSeconds: 1_200, inFlight: 64, messageBytes: 128, rate: 10, wallets: 128, windowSeconds: 60 }), /durationSeconds is 1200/);
+  assert.throws(() => requireHistoryBudget({ durationSeconds: 600, inFlight: 64, messageBytes: 128, rate: 10, wallets: 128, windowSeconds: 30 }), /windows is 20/);
+  assert.throws(() => requireHistoryBudget({ durationSeconds: 60, inFlight: 64, messageBytes: 128, rate: 10, wallets: 128, windowSeconds: 5 }), /windowSeconds is 5/);
+  assert.throws(() => requireHistoryBudget({ durationSeconds: 60, inFlight: 64, messageBytes: 128, rate: 500, wallets: 128, windowSeconds: 60 }), /rate \(writes\/s\) is 500/);
+});
+
+test('flushFit measures flush time per retained proposal; historyWindow summarises one window', () => {
+  // E2 live (2026-12-19): 44 ms at 2,060 retained, 229 ms at 11,056, 526 ms at 21,850.
+  const live = [[2_060, 44], [11_056, 229], [21_850, 526]].map(([totalProposals, persistenceFlushLastMs]) => ({ counters: { persistenceFlushLastMs, totalProposals } }));
+  assert.equal(flushFit(live).usPerProposal, 24.5);
+  assert.equal(flushFit(live.slice(0, 2)), null, 'fewer than three points is no fit');
+  const window = historyWindow([
+    { counters: { persistenceFlushCount: 10, persistenceFlushLastMs: 300, totalProposals: 10_000 }, gauges: { backpressurePendingCount: 4, persistencePendingChanges: 200 }, replication: [{ lag: 0 }, { lag: 12 }] },
+    { counters: { persistenceFlushCount: 70, persistenceFlushLastMs: 900, totalProposals: 13_600 }, gauges: { backpressurePendingCount: 40, persistencePendingChanges: 650 }, replication: [{ lag: 3 }, { lag: null }] },
+  ]);
+  assert.deepEqual(window, { backpressurePeak: 40, flushLastMaxMs: 900, flushes: 60, followerLagMaxMs: 12, persistPendingPeak: 650, retained: 13_600 });
+  assert.deepEqual(historyWindow([]), { backpressurePeak: null, flushLastMaxMs: null, flushes: null, followerLagMaxMs: null, persistPendingPeak: null, retained: null });
+});
+
+// ---------------------------------------------------------------------------------------
 // Model check
 
 const tree = (paths) => {
@@ -249,7 +275,7 @@ const failing = (rows) => Object.entries(rows).filter(([, status]) => status !==
 
 test('the edge campaigns are class D and name their scenarios', async () => {
   const byId = Object.fromEntries((await listCampaigns(repoRoot)).map((campaign) => [campaign.id, campaign]));
-  for (const [id, scenario] of [['e0-calibration', 'edge-calibration'], ['e1-throughput-knee', 'edge-throughput-knee'], ['e2-hot-wallet', 'edge-hot-wallet']]) {
+  for (const [id, scenario] of [['e0-calibration', 'edge-calibration'], ['e1-throughput-knee', 'edge-throughput-knee'], ['e2-hot-wallet', 'edge-hot-wallet'], ['e6-history', 'edge-history']]) {
     assert.equal(byId[id]?.riskClass, 'D', id);
     assert.equal(byId[id].scenario, scenario);
   }
@@ -327,4 +353,21 @@ test('e2-hot-wallet runs a hot and a spread phase at one rate and proves both', 
   const hotWallets = new Set(writes.filter((row) => row.phase === 'E2-hot@20').map((row) => row.wallet));
   assert.deepEqual([...hotWallets], [0]);
   assert.ok(new Set(writes.filter((row) => row.phase === 'E2-spread6@20').map((row) => row.wallet)).size > 1);
+}));
+
+test('e6-history runs one rate in windows, proves every write, and reports history as diagnostics (unknown without flush counters)', async () => withRoot(async (root) => {
+  const cluster = consensusCluster(root, { commitDelayMs: 5, voteDelayMs: 5 });
+  const { dir, result, rows, writes } = await run(root, cluster, 'e6-history', { 'duration-seconds': '20', rate: '10', wallets: '4', 'window-seconds': '10' });
+  for (const key of ['E6 limiter.off', 'E6 answers.governed', 'E6 accepted.terminal', 'E6 model.exact', 'E6 values.sample']) assert.equal(rows[key], 'PASS', key);
+  assert.equal(result.summary.status, 'PASS');
+  assert.ok(writes.length >= 190 && writes.length <= 200, `${writes.length} writes`);
+  assert.equal(rows['E6 history.flush-cost'], 'UNKNOWN', 'the fake serves no flush counters: unknown, never healthy');
+  assert.equal(rows['E6 history.plateau'], 'UNKNOWN', 'a 20 s run does not outlast the retention window');
+  const history = await readFile(path.join(dir, 'edge/E6-history.md'), 'utf8');
+  assert.match(history, /\| E6@10\/m01 \|/);
+  assert.match(history, /\| E6@10\/m02 \|/);
+
+  const refused = await run(root, consensusCluster(root), 'e6-history', { 'duration-seconds': '900', rate: '100' });
+  assert.equal(refused.rows['E6 harness.error'], 'UNKNOWN', 'a run beyond the history budget is refused before the first request');
+  assert.equal(refused.writes.length, 0);
 }));

@@ -1,0 +1,12 @@
+{
+  "id": "e6-history",
+  "title": "E6 edge history: one steady write rate for many minutes (default 60/s for 12 min over 128 wallets), reported per minute; whether the leader's queue-persistence flush outgrows its interval as retained history grows, what waits for it (HTTP answers, commits, followers), and whether it plateaus once the retention window is full; every accepted write proven",
+  "riskClass": "D",
+  "charter": ["E6"],
+  "scenario": "edge-history",
+  "params": {
+    "rate": 60, "durationSeconds": 720, "windowSeconds": 60, "wallets": 128, "messageBytes": 128, "maxInFlight": 64,
+    "latencySample": 0.05, "valueSample": 100, "drainSeconds": 300, "recoverySeconds": 180,
+    "severeRefusalFraction": 0.5, "severeCommitP95Ms": 30000
+  }
+}

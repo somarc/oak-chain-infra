@@ -67,6 +67,7 @@ const PARAM_OPTIONS = {
   'step-seconds': 'stepSeconds',
   'value-sample': 'valueSample',
   'wallets': 'wallets',
+  'window-seconds': 'windowSeconds',
   'resolve-seconds': 'resolveSeconds',
   'restore-seconds': 'restoreSeconds',
   'snapshot-writes': 'snapshotWrites',

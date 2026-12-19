@@ -239,3 +239,55 @@ export function attribute(samples, { threshold = 50, thresholds = {} } = {}) {
   const over = stages.filter((entry) => entry.firstOverAt !== null).sort((a, b) => a.firstOverAt - b.firstOverAt || b.peak - a.peak);
   return { first: over[0] ?? null, stages, threshold };
 }
+
+// ---------------------------------------------------------------------------------------
+// History (E6): one steady rate for many minutes, judged per window.
+
+export const HISTORY_BUDGET = Object.freeze({ maxDurationSeconds: 900, maxWindows: 15, maxWindowSeconds: 120, minWindowSeconds: 10 });
+
+export function requireHistoryBudget({ durationSeconds, inFlight, messageBytes, rate, wallets, windowSeconds }) {
+  const fail = (label, value, limit) => {
+    throw new Error(`${label} is ${value}; the history budget allows ${limit} (HISTORY_BUDGET/EDGE_BUDGET, load.mjs)`);
+  };
+  if (!(durationSeconds > 0) || durationSeconds > HISTORY_BUDGET.maxDurationSeconds) fail('durationSeconds', durationSeconds, `at most ${HISTORY_BUDGET.maxDurationSeconds}`);
+  if (!(windowSeconds >= HISTORY_BUDGET.minWindowSeconds) || windowSeconds > HISTORY_BUDGET.maxWindowSeconds) fail('windowSeconds', windowSeconds, `${HISTORY_BUDGET.minWindowSeconds}-${HISTORY_BUDGET.maxWindowSeconds}`);
+  const windows = Math.ceil(durationSeconds / windowSeconds);
+  if (windows > HISTORY_BUDGET.maxWindows) fail('windows', windows, `at most ${HISTORY_BUDGET.maxWindows}`);
+  // The step budget covers rate, in-flight cap, message size and wallets; attempts are the whole run's.
+  requireEdgeBudget({ inFlight, messageBytes, rates: [rate], stepSeconds: Math.min(windowSeconds, EDGE_BUDGET.maxStepSeconds), wallets });
+  const attempts = Math.ceil(rate * durationSeconds);
+  if (attempts > EDGE_BUDGET.maxAttempts) fail('planned attempts', attempts, `at most ${EDGE_BUDGET.maxAttempts} (the largest run the strict-export proof is validated for)`);
+  return { attempts, windows };
+}
+
+// Least-squares fit of the leader's last persistence flush time against the proposals it retains:
+// microseconds per retained proposal, from samples that carry both (null without at least 3 distinct points).
+export function flushFit(samples) {
+  const points = samples
+    .map((sample) => ({ t: sample.counters?.totalProposals, v: sample.counters?.persistenceFlushLastMs }))
+    .filter((point) => Number.isFinite(point.t) && Number.isFinite(point.v) && point.t > 0 && point.v > 0);
+  if (new Set(points.map((point) => point.t)).size < 3) return null;
+  // slopePerSecond fits per 1000 units of t; here t is a proposal count, so ms per 1000 proposals = µs per proposal.
+  const usPerProposal = slopePerSecond(points);
+  return { points: points.length, usPerProposal: Math.round(usPerProposal * 10) / 10 };
+}
+
+// One window's history from its samples: retained proposals at its end, the slowest flush it saw,
+// flushes in it, and the peaks of the persistence buffer, the proposals in flight and follower lag.
+export function historyWindow(samples) {
+  const last = (key) => [...samples].reverse().find((sample) => Number.isFinite(sample.counters?.[key]))?.counters[key] ?? null;
+  const first = (key) => samples.find((sample) => Number.isFinite(sample.counters?.[key]))?.counters[key] ?? null;
+  const peak = (pick) => samples.reduce((max, sample) => {
+    const value = pick(sample);
+    return Number.isFinite(value) ? Math.max(max ?? value, value) : max;
+  }, null);
+  const flushes = last('persistenceFlushCount') !== null && first('persistenceFlushCount') !== null ? last('persistenceFlushCount') - first('persistenceFlushCount') : null;
+  return {
+    backpressurePeak: peak((sample) => sample.gauges?.backpressurePendingCount),
+    flushLastMaxMs: peak((sample) => sample.counters?.persistenceFlushLastMs),
+    flushes,
+    followerLagMaxMs: peak((sample) => (sample.replication ?? []).reduce((max, entry) => (Number.isFinite(entry.lag) ? Math.max(max ?? entry.lag, entry.lag) : max), null)),
+    persistPendingPeak: peak((sample) => sample.gauges?.persistencePendingChanges),
+    retained: last('totalProposals'),
+  };
+}
