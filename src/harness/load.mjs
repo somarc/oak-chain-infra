@@ -286,7 +286,7 @@ export function historyWindow(samples) {
     backpressurePeak: peak((sample) => sample.gauges?.backpressurePendingCount),
     flushLastMaxMs: peak((sample) => sample.counters?.persistenceFlushLastMs),
     flushes,
-    followerLagMaxMs: peak((sample) => (sample.replication ?? []).reduce((max, entry) => (Number.isFinite(entry.lag) ? Math.max(max ?? entry.lag, entry.lag) : max), null)),
+    followerLagMaxBytes: peak((sample) => (sample.replication ?? []).reduce((max, entry) => (Number.isFinite(entry.lag) ? Math.max(max ?? entry.lag, entry.lag) : max), null)),
     persistPendingPeak: peak((sample) => sample.gauges?.persistencePendingChanges),
     retained: last('totalProposals'),
   };

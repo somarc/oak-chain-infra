@@ -186,8 +186,8 @@ test('flushFit measures flush time per retained proposal; historyWindow summaris
     { counters: { persistenceFlushCount: 10, persistenceFlushLastMs: 300, totalProposals: 10_000 }, gauges: { backpressurePendingCount: 4, persistencePendingChanges: 200 }, replication: [{ lag: 0 }, { lag: 12 }] },
     { counters: { persistenceFlushCount: 70, persistenceFlushLastMs: 900, totalProposals: 13_600 }, gauges: { backpressurePendingCount: 40, persistencePendingChanges: 650 }, replication: [{ lag: 3 }, { lag: null }] },
   ]);
-  assert.deepEqual(window, { backpressurePeak: 40, flushLastMaxMs: 900, flushes: 60, followerLagMaxMs: 12, persistPendingPeak: 650, retained: 13_600 });
-  assert.deepEqual(historyWindow([]), { backpressurePeak: null, flushLastMaxMs: null, flushes: null, followerLagMaxMs: null, persistPendingPeak: null, retained: null });
+  assert.deepEqual(window, { backpressurePeak: 40, flushLastMaxMs: 900, flushes: 60, followerLagMaxBytes: 12, persistPendingPeak: 650, retained: 13_600 });
+  assert.deepEqual(historyWindow([]), { backpressurePeak: null, flushLastMaxMs: null, flushes: null, followerLagMaxBytes: null, persistPendingPeak: null, retained: null });
 });
 
 // ---------------------------------------------------------------------------------------

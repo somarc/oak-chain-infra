@@ -927,9 +927,9 @@ function historyFindings(ctx, sid, run, { durationSeconds, rate }) {
   const lines = [
     `# E6 history: ${rate} writes/s for ${durationSeconds} s`, '',
     `Flush interval ${intervalMs} ms, processed retention ${retentionMs / 1_000} s. Fit: ${fit ? `${fit.usPerProposal} µs per retained proposal (${fit.points} samples)` : 'n/a'}.`, '',
-    '| Window | Committed/s | Retained (end) | Slowest flush ms | Flushes | Persist buffer peak | In flight peak | Answer p50/p99/max ms | Commit p50/p95/p99 ms | Follower lag max ms | Leader CPU mean/max % | Governor | Healthy |',
+    '| Window | Committed/s | Retained (end) | Slowest flush ms | Flushes | Persist buffer peak | In flight peak | Answer p50/p99/max ms | Commit p50/p95/p99 ms | Follower lag max (log bytes) | Leader CPU mean/max % | Governor | Healthy |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
-    ...windows.map((window) => `| ${window.label} | ${md(round1(window.committedRate))} | ${md(window.retained)} | ${md(window.flushLastMaxMs)} | ${md(window.flushes)} | ${md(window.persistPendingPeak)} | ${md(window.backpressurePeak)} | ${md(window.answer.p50)}/${md(window.answer.p99)}/${md(window.answer.max)} | ${md(window.commit.p50)}/${md(window.commit.p95)}/${md(window.commit.p99)} | ${md(window.followerLagMaxMs)} | ${window.cpu ? `${window.cpu.mean}/${window.cpu.max}` : '–'} | ${Object.entries(window.governor).map(([key, value]) => `${key}:${value}`).join(' ')} | ${window.healthy ? 'yes' : `no (${window.reasons.join(', ')})`} |`),
+    ...windows.map((window) => `| ${window.label} | ${md(round1(window.committedRate))} | ${md(window.retained)} | ${md(window.flushLastMaxMs)} | ${md(window.flushes)} | ${md(window.persistPendingPeak)} | ${md(window.backpressurePeak)} | ${md(window.answer.p50)}/${md(window.answer.p99)}/${md(window.answer.max)} | ${md(window.commit.p50)}/${md(window.commit.p95)}/${md(window.commit.p99)} | ${md(window.followerLagMaxBytes)} | ${window.cpu ? `${window.cpu.mean}/${window.cpu.max}` : '–'} | ${Object.entries(window.governor).map(([key, value]) => `${key}:${value}`).join(' ')} | ${window.healthy ? 'yes' : `no (${window.reasons.join(', ')})`} |`),
   ];
   return Promise.all([
     ctx.run.writeJson(`edge/${sid}-history.json`, ctx.edgeHistory),
