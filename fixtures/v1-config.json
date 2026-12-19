@@ -1413,6 +1413,16 @@
      "value": 10000,
      "source": "default",
      "changed": false
+    },
+    {
+     "id": "mount.token",
+     "name": "Mount Token",
+     "description": "Token sent as Bearer to other enterprises' endpoints (identity check and segment reads). Set it only when they accept it, e.g. $[env:OAK_VALIDATOR_AUTH_TOKEN] for clusters that share one token. Empty: mounts read without a token.",
+     "type": "String",
+     "default": "",
+     "configured": false,
+     "source": "default",
+     "changed": false
     }
    ]
   }

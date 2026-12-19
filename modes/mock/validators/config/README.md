@@ -23,7 +23,7 @@ uses the file store under its runtime root; a cloud backend and its secrets come
 `../README.md`, "Blob storage").
 
 The federation packs set `OAK_FEDERATION_*` (mode `mock`, registry `static`, the shared directory
-file, poll 2000 ms, each cluster's enterprise id) and unset `OAK_SHARDING_*` (the token too) and `OAK_GC_*`: the
+file, poll 2000 ms, each cluster's enterprise id, mount token `validator`: the shared token) and unset `OAK_SHARDING_*` (the token too) and `OAK_GC_*`: the
 committed directory decides ownership and mounts, and only `FED_3X2_B_GC` changes cluster B's GC. The
 launcher writes these variables into each member's configuration (`src/validator-config.mjs`;
 `../README.md`, "Validator configuration"). Their ports avoid the long-lived cluster (8090-8095, 8787, 9000-9206), the

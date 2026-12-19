@@ -15,7 +15,7 @@ const lifecycleDir = path.join(repoRoot, 'modes/mock/validators/lifecycle');
 const VARS = ['FED_3X2_ROOT', 'CLUSTER_RUNTIME_ROOT', 'PID_DIR', 'LOG_DIR', 'AERON_DIR_BASE', 'CLUSTER_WALLET_FILE', 'OAK_CLUSTER_NAME',
   'OAK_CLUSTER_SIZE', 'OAK_VALIDATOR_HTTP_BASE_PORT', 'OAK_VALIDATOR_HTTP_PORT_STEP', 'AERON_CLUSTER_BASE_PORT', 'OPS_PROXY_PORT',
   'EXTRA_JAVA_OPTS', 'FED_3X2_DIRECTORY_FILE', 'FED_3X2_ENTERPRISE_ID', 'OAK_BLOB_AWS_BUCKET', 'OAK_BLOB_AZURE_CONTAINER',
-  'OAK_FEDERATION_ENTERPRISE_ID', 'OAK_FEDERATION_MODE', 'OAK_FEDERATION_REGISTRY', 'OAK_FEDERATION_DIRECTORY_FILE', 'OAK_FEDERATION_POLL_MS',
+  'OAK_FEDERATION_ENTERPRISE_ID', 'OAK_FEDERATION_MODE', 'OAK_FEDERATION_REGISTRY', 'OAK_FEDERATION_DIRECTORY_FILE', 'OAK_FEDERATION_POLL_MS', 'OAK_FEDERATION_MOUNT_TOKEN',
   'OAK_SHARDING_LOCAL_PREFIXES', 'OAK_SHARDING_REMOTE_ROUTES', 'OAK_SHARDING_REMOTE_TOKEN', 'OAK_GC_ENABLED'];
 
 // Source mock.env and one cluster file exactly as the wrappers do; print the result as JSON.
@@ -102,6 +102,7 @@ test('fed-3x2 roots live under the federation root, outside $HOME/oak-chain, and
       assert.equal(vars.OAK_FEDERATION_REGISTRY, 'static');
       assert.equal(vars.OAK_FEDERATION_DIRECTORY_FILE, `${fedRoot}/directory.json`);
       assert.equal(vars.OAK_FEDERATION_POLL_MS, '2000');
+      assert.equal(vars.OAK_FEDERATION_MOUNT_TOKEN, 'validator', 'each enterprise mounts the other with the shared token');
       assert.equal(vars.EXTRA_JAVA_OPTS, '', 'JVM options only, and none by default');
     }
     assert.equal(a.FED_3X2_DIRECTORY_FILE, b.FED_3X2_DIRECTORY_FILE);
