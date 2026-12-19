@@ -1,0 +1,11 @@
+{
+  "id": "e1-throughput-knee",
+  "title": "E1 edge throughput knee: offered writes rise 25 → 400/s in 60 s steps over 128 wallets until the first unhealthy step (refusals > 5%, commit p95 > 10 s, a growing backlog, client-bound or any ungoverned answer); names the stage whose queue filled first; every accepted write proven",
+  "riskClass": "D",
+  "charter": ["E1"],
+  "scenario": "edge-throughput-knee",
+  "params": {
+    "rates": [25, 50, 100, 200, 400], "stepSeconds": 60, "wallets": 128, "distribution": "uniform", "messageBytes": 128, "maxInFlight": 64,
+    "latencySample": 0.05, "valueSample": 100, "drainSeconds": 300, "recoverySeconds": 180
+  }
+}

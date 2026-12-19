@@ -223,3 +223,48 @@ oak-chain mock campaign run q4-mixed-payment-mode --runtime-root $R --allow-clas
 ```
 
 Provenance names the jar from the launch record and, when `<jar>.provenance` exists (`source=<commit> dirtyFiles=<n> branch=<b>`), the jackrabbit-oak commit it was built from.
+
+### The edge campaigns (`e0`–`e2`, class D)
+
+Where does the current validator stop scaling, and which stage of the write path is responsible? Each edge campaign offers paced, open-loop write traffic (`src/harness/load.mjs`) and raises it step by step until the first unhealthy step:
+- governed refusals above 5%;
+- commit p95 above 10 s;
+- a backlog that grows while commits fall behind;
+- more than 2% of slots skipped at the client's in-flight cap;
+- any ungoverned answer.
+
+While it runs, the leader's queue snapshot and governor are sampled every second, per-process CPU/RSS and follower replication every 5 s, and a sample of accepted writes is polled to COMMITTED for commit latency. The step report (`edge/<id>.md`, `edge/<id>-steps.json`) gives, per step:
+- offered, accepted and committed rates;
+- answer and commit latency percentiles;
+- refusal codes and the governor states;
+- proposals per packed batch;
+- leader CPU;
+- the first stage whose queue filled.
+
+Throughput never excuses a lost write. After the traffic:
+- every accepted write must reach a terminal state;
+- the queues must return to baseline;
+- the strict digest must be identical on every member;
+- each member's strict export must hold exactly the COMMITTED writes under the run's namespaces (`model.exact`: none missing, no duplicate, no FAILED/REJECTED write applied);
+- a seeded sample of records must carry exactly the submitted values everywhere.
+
+Budget (`EDGE_BUDGET`): at most 400 writes/s, 64 in flight, 8 steps of at most 120 s, 60,000 attempts, 4 KiB messages, 1,000 wallets. The guard is tighter than the charter's because the host is a laptop in use (`edgeGuard`): combined validator RSS above 6 GiB or CPU above 600% for 60 s, under 20 GiB free disk, root growth above 5 GiB, swap +1 GiB in 5 min, any validator exit. `touch <run dir>/STOP` ends the traffic at the next slot; the proof still runs.
+
+| Campaign | What it proves |
+|---|---|
+| `e0-calibration` | **E0:** needs the rate limiter on (below), calibrated on its per-wallet write bucket (`write.rps`, burst 2×, keyed by `X-Wallet-Address`) with the per-client and global limits at least 1,000/s: every harness request comes from this host (status polls, reconciliation, value reads, the strict exporter's segment reads), so a low per-client limit would throttle the proof itself. One wallet offers 40 writes/s for 60 s. **Required:** every refusal is `429 rate_limit_exceeded` with `X-RateLimit-Limit`; the accepted rate is between 0.75 × `write.rps` and `write.rps` plus its burst (15% tolerance); the step is unhealthy for refusals only and no queue gauge crosses the attribution threshold, so the harness places the limit at the ingress; plus the proof above. |
+| `e1-throughput-knee` | **E1:** rate limiter off. 25, 50, 100, 200, 400 writes/s (`--rates`), 60 s each (`--step-seconds`), 128 wallets (`--wallets`), 128-byte messages. **Required:** every answer 202 or governed; the proof. **Diagnostics:** the knee (last healthy step, first unhealthy one, reasons, first stage to fill) and the arm (`verify.signatures.on.apply`, batch, pending limit). Run it twice to compare arms, e.g. with `OAK_CONSENSUS_VERIFY_SIGNATURES_ON_APPLY=false` on a second fresh launch. |
+| `e2-hot-wallet` | **E2:** rate limiter off. One rate (`--rate`, default 100/s; use E1's last healthy step) for 60 s from one wallet, then, after the queue drains, from 300 (`--spread-wallets`). **Required:** every answer 202 or governed; the proof. **Diagnostics:** `packing.engaged` (mean proposals per packed batch above 1.5 with one hot wallet; UNKNOWN when the counters are missing) and `hot-wallet.cost` (commit p95 within 2× and committed rate within 10% of the spread phase). |
+
+Launch a fresh disposable cluster per campaign (the limits are launch settings), clear of the default 8090 cluster, with the heap capped (the launcher sets no `-Xmx`, so each member could otherwise take a quarter of RAM):
+
+```bash
+R=~/oak-chain-charter/edges
+CLUSTER_RUNTIME_ROOT=$R PID_DIR=$R/pids LOG_DIR=$R/logs CLUSTER_WALLET_FILE=$R/cluster-keystore.properties \
+AERON_DIR_BASE=$R/aeron-media OAK_CLUSTER_NAME=edges OAK_VALIDATOR_HTTP_BASE_PORT=8490 \
+AERON_CLUSTER_BASE_PORT=9400 OPS_PROXY_PORT=8798 OAK_CONSENSUS_JAR=/abs/path/oak-segment-consensus-<commit>.jar \
+EXTRA_JAVA_OPTS="-Xms256m -Xmx1g" \
+  modes/mock/validators/lifecycle/start-cluster.sh --fresh --no-watchdog --no-load-observer --no-caffeinate --wait-seconds 180
+# e0 only, on its own launch: OAK_RATE_LIMIT_ENABLED=true OAK_RATE_LIMIT_WRITE_RPS=20 OAK_RATE_LIMIT_REQUESTS_PER_SECOND=5000 OAK_RATE_LIMIT_BURST_SIZE=5000 OAK_RATE_LIMIT_GLOBAL_RPS=5000
+oak-chain mock campaign run e1-throughput-knee --allow-class D --runtime-root $R
+```

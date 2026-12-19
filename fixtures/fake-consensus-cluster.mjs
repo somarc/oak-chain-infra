@@ -59,7 +59,9 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
   const k = {
     bootstrapDropsDeletes: false, commitDelayMs: 10, commitSpacingMs: 0, commitWithoutQuorum: false, corruptStart: 'refuse', generic500: false,
     failStopAfterMs: undefined, hardCap: 100_000, limits: { backpressure: 1_000, hard: 128, maxPending: 32, spill: 64 * 1024 * 1024 }, loseCommittedOnCrash: false,
-    refuseWithoutQuorum: false,
+    // rateLimit: { writeRps } turns on the ingress limiter's per-wallet write bucket (keyed by X-Wallet-Address,
+    // burst 2 x writeRps): 429 rate_limit_exceeded with X-RateLimit-*. Per-client and global limits stay high.
+    rateLimit: null, refuseWithoutQuorum: false,
     skipDeletesOn: null, snapshotEvery: 0, stuckQueue: false, voteDelayMs: 20, ...knobs,
   };
   const members = [0, 1, 2].map((id) => ({
@@ -74,6 +76,18 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
   let snapshotTaken = false;
   const registered = new Set();
   const counters = { finalized: 0, overloadRejects: 0 };
+  const buckets = new Map();
+  const takeToken = (wallet) => {
+    const now = Date.now();
+    const burst = 2 * k.rateLimit.writeRps;
+    const bucket = buckets.get(wallet) ?? { at: now, tokens: burst };
+    bucket.tokens = Math.min(burst, bucket.tokens + ((now - bucket.at) / 1_000) * k.rateLimit.writeRps);
+    bucket.at = now;
+    buckets.set(wallet, bucket);
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
+    return true;
+  };
   const calls = [];
   const pidFile = (id) => path.join(root, 'pids', `validator-${id}.pid`);
   const logFile = (id) => path.join(root, 'logs', `validator-${id}.log`);
@@ -217,6 +231,14 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
             pid: 'org.apache.jackrabbit.oak.segment.consensus.queue.ProposalQueueTuningConfig',
           },
           { attributes: [{ id: 'snapshotEntryInterval', value: k.snapshotEvery || 10_000 }, { id: 'snapshotIntervalMs', value: 600_000 }], pid: 'org.apache.jackrabbit.oak.segment.consensus.aeron.AeronClusterConfig' },
+          // Served only with the rateLimit knob, so a suite that adds its own limiter pid (harness-coverage) is read as is.
+          ...(k.rateLimit ? [{
+            attributes: [
+              { id: 'enabled', value: true }, { id: 'requests.per.second', value: 5_000 }, { id: 'burst.size', value: 5_000 },
+              { id: 'global.rps', value: 5_000 }, { id: 'write.rps', value: k.rateLimit.writeRps },
+            ],
+            pid: 'org.apache.jackrabbit.oak.segment.http.server.RateLimiterTuningConfig',
+          }] : []),
         ],
       });
     }
@@ -226,6 +248,10 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
     }
     if (route === '/v1/propose-write' || route === '/v1/propose-delete') {
       if (!isLeader) return json({ code: 'wrong_leader' }, 307, { location: `${leaderUrl}${route}` });
+      const walletHeader = new Headers(init.headers ?? {}).get('x-wallet-address');
+      if (k.rateLimit && walletHeader && !takeToken(walletHeader.toLowerCase())) {
+        return json({ code: 'rate_limit_exceeded', error: 'Too many requests. Please retry later.' }, 429, { 'x-ratelimit-limit': String(k.rateLimit.writeRps), 'x-ratelimit-remaining': '0' });
+      }
       const { fields, file } = await bodyFields(init.body);
       const wallet = String(fields.walletAddress).toLowerCase();
       if (!registered.has(wallet)) return json({ code: 'wallet_not_registered' }, 403);

@@ -1,0 +1,24 @@
+{
+  "id": "e0-calibration",
+  "title": "E0 edge calibration: one wallet offers 40 writes/s against a per-wallet write limit of 20/s (burst 40), with the per-client and global limits far above the harness's own traffic; the ladder must place the limit at the ingress (429 rate_limit_exceeded with X-RateLimit-*), with no backlog, latency or error reason, and every accepted write proven",
+  "riskClass": "D",
+  "charter": [
+    "E0"
+  ],
+  "scenario": "edge-calibration",
+  "params": {
+    "rates": [
+      40
+    ],
+    "stepSeconds": 60,
+    "wallets": 1,
+    "messageBytes": 128,
+    "maxInFlight": 64,
+    "maxLimiterRps": 25,
+    "latencySample": 0.1,
+    "valueSample": 100,
+    "drainSeconds": 300,
+    "recoverySeconds": 180,
+    "minHarnessRps": 1000
+  }
+}

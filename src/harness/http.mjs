@@ -62,7 +62,9 @@ export function createHttp({ authToken = validatorAuthToken(), fetchImpl = globa
       } catch (_error) {
         json = null;
       }
-      return { ...(bytes ? { bytes: raw } : {}), error: null, hops, json, location, ok: response.ok, status: response.status, text, url: target };
+      // Header names are lower case (fetch Headers); the edge calibration reads X-RateLimit-*.
+      const headers = response.headers && typeof response.headers.entries === 'function' ? Object.fromEntries(response.headers.entries()) : {};
+      return { ...(bytes ? { bytes: raw } : {}), error: null, headers, hops, json, location, ok: response.ok, status: response.status, text, url: target };
     }
     return { error: `more than ${maxRedirects} redirects`, hops, json: null, ok: false, status: 0, text: '', url: target };
   }

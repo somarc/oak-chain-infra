@@ -185,7 +185,7 @@ test('http client follows 307 keeping method and body, and reports transport fai
 test('campaign definitions are well-formed and name known scenarios', async () => {
   const campaigns = await listCampaigns(repoRoot);
   assert.deepEqual(campaigns.map((campaign) => campaign.id).sort(), [
-    'b7-backpressure', 'd1-admission-envelope', 'd5-crash-windows', 'f1-binary-convergence', 'f1-duplicate-proposal', 'f1-mixed-batch', 'f1-one-write', 'f1-redirect-and-deletes-under-fault',
+    'b7-backpressure', 'd1-admission-envelope', 'd5-crash-windows', 'e0-calibration', 'e1-throughput-knee', 'e2-hot-wallet', 'f1-binary-convergence', 'f1-duplicate-proposal', 'f1-mixed-batch', 'f1-one-write', 'f1-redirect-and-deletes-under-fault',
     'o2-convergence', 'o2-immediate-post-commit-reads', 'o2-same-wallet-collision', 'o2-seeded-two-clients', 'o2-serialized-history',
     'o2-settlement-label', 'o2-settlement-label-failover', 'p0-idle-quietness', 'p0-observability-contract', 'p0-preflight', 'p8-low-rate-soak', 'p9-adversarial',
     'q4-mixed-payment-mode', 'q4-quorum-envelope',

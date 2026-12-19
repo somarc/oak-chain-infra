@@ -1,0 +1,11 @@
+{
+  "id": "e2-hot-wallet",
+  "title": "E2 edge hot wallet: the same offered rate for 60 s from one wallet, then from 300; whether the packer forms multi-proposal batches and what one wallet's queue costs in commit latency and throughput; every accepted write proven",
+  "riskClass": "D",
+  "charter": ["E2"],
+  "scenario": "edge-hot-wallet",
+  "params": {
+    "rate": 100, "stepSeconds": 60, "spreadWallets": 300, "messageBytes": 128, "maxInFlight": 64,
+    "latencySample": 0.05, "valueSample": 100, "drainSeconds": 300, "recoverySeconds": 180
+  }
+}

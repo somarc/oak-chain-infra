@@ -10,6 +10,7 @@ import { SCENARIOS as MODE_SCENARIOS } from './mode-scenarios.mjs';
 import { SCENARIOS as ORDERING_SCENARIOS } from './ordering-scenarios.mjs';
 import { signingMode } from './client.mjs';
 import { SCENARIOS as DESTRUCTIVE_SCENARIOS } from './destructive-scenarios.mjs';
+import { SCENARIOS as EDGE_SCENARIOS } from './edge-scenarios.mjs';
 import { SCENARIOS as FAILOVER_SCENARIOS } from './failover-scenarios.mjs';
 import { SCENARIOS as OBSERVABILITY_SCENARIOS } from './observability-scenarios.mjs';
 import { SCENARIOS as PROTOCOL_SCENARIOS } from './protocol-scenarios.mjs';
@@ -24,7 +25,7 @@ import { authorizeRiskClass, captureProvenance, describeTarget, processState, re
 const CAMPAIGN_DIR = 'modes/mock/campaigns';
 const SUITE_DIR = 'modes/mock/campaigns/suites';
 const SCENARIOS = Object.freeze({ ...BASE_SCENARIOS, ...FAULT_SCENARIOS, ...ADMISSION_SCENARIOS, ...BINARY_SCENARIOS, ...MODE_SCENARIOS, ...ORDERING_SCENARIOS, ...DESTRUCTIVE_SCENARIOS,
-  ...FAILOVER_SCENARIOS, ...OBSERVABILITY_SCENARIOS, ...PROTOCOL_SCENARIOS, ...SOAK_SCENARIOS });
+  ...EDGE_SCENARIOS, ...FAILOVER_SCENARIOS, ...OBSERVABILITY_SCENARIOS, ...PROTOCOL_SCENARIOS, ...SOAK_SCENARIOS });
 const PARAM_OPTIONS = {
   'binary-offset': 'binaryOffset',
   'binary-percent': 'binaryPercent',
@@ -58,6 +59,14 @@ const PARAM_OPTIONS = {
   'deletes': 'deletes',
   'drain-seconds': 'drainSeconds',
   'hold-ms': 'holdMs',
+  'latency-sample': 'latencySample',
+  'max-in-flight': 'maxInFlight',
+  'message-bytes': 'messageBytes',
+  'rate': 'rate',
+  'spread-wallets': 'spreadWallets',
+  'step-seconds': 'stepSeconds',
+  'value-sample': 'valueSample',
+  'wallets': 'wallets',
   'resolve-seconds': 'resolveSeconds',
   'restore-seconds': 'restoreSeconds',
   'snapshot-writes': 'snapshotWrites',
@@ -156,6 +165,8 @@ export async function runCampaign(name, options = {}, { env = process.env, expor
   }
   // d5-crash-windows: --windows post-202,processing runs only those crash windows.
   if (typeof options.windows === 'string' && options.windows.trim()) params.windows = options.windows.split(',').map((name) => name.trim()).filter(Boolean);
+  // edge campaigns: --rates 25,50,100 replaces the ladder's offered rates (writes/s).
+  if (typeof options.rates === 'string' && options.rates.trim()) params.rates = options.rates.split(',').map((rate) => Number(rate.trim())).filter((rate) => rate > 0);
   const acceptedRecords = campaign.scenario === 'reconcile-accepted' ? await loadAcceptedRecords(options.accepted) : null;
 
   const runsDir = String(options['runs-dir'] || path.join(target.runtimeRoot, 'runs'));
