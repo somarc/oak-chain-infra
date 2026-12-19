@@ -55,8 +55,10 @@ still routes to the same shard; roles therefore use distinct first bytes.
     crash, follower catch-up, and size-aware quorum envelope in one cluster.
 - `integration/test-binary-upload.sh`
   - Primary binary integration gate.
-  - Proves validator-hosted binary proposal acceptance, Oak node
-    materialization (`jcr:data` binary, `jcr:blobId`), and byte-for-byte
+  - Proves validator-hosted binary proposal acceptance, Oak record
+    materialization (genesis 2.4.0: the record's `file/jcr:content` holds
+    `jcr:data` as a binary naming its blob id; the record itself holds no
+    `jcr:data`), and byte-for-byte
     read-back through `GET /v1/binary/download-url/{blobId}` (sha256). Without
     URL signing keys on the validator it reads `/api/blob` instead, unless
     `REQUIRE_SIGNED_URL=true`. Checks live in `lib/_binary_readback_lib.sh`

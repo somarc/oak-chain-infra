@@ -2,8 +2,9 @@
 # Binary upload gate (Sepolia) - Do It Live! 🎉
 #
 # Uploads a binary (do-it-live.jpeg) as the validator-hosted payload of a paid write proposal
-# (multipart), waits for the commit, checks the Oak node (jcr:data binary + jcr:blobId), and reads
-# the bytes back through GET /v1/binary/download-url/{blobId} (signed URL), comparing sha256.
+# (multipart), waits for the commit, checks the Oak record (its file/jcr:content holds jcr:data as a
+# binary naming its blob id), and reads the bytes back through GET /v1/binary/download-url/{blobId}
+# (signed URL), comparing sha256.
 # The validator keeps binaries in its blob store (shared directory, AWS S3, Cloudflare R2 or Azure Blob); this
 # test needs no blob credentials of its own. Without URL signing keys on the validator the bytes are
 # read from /api/blob instead, unless REQUIRE_SIGNED_URL=true. Checks shared with the mock test:

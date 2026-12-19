@@ -27,6 +27,7 @@ import { pathToFileURL } from 'node:url';
 import {
   Abort, STATUS, clusterMembers, configFromEnv, createFederationSession, namespaceRoot, readIf, sameList, short,
 } from './federation-session.mjs';
+import { RECORD, WALLET_ROOT } from './record.mjs';
 import { buildDelete, buildWrite } from './tx.mjs';
 
 export { DEFAULTS, WALLET_ROLES, federationRootProblem, namespaceRoot, utcStamp } from './federation-session.mjs';
@@ -233,25 +234,35 @@ export async function runFederationSmoke(config, deps = {}) {
     const w4Form = buildWrite({ key: wallets.wA.privateKey, message: message('wA writes into nsA2'), namespace: addr.nsA2 });
     const w4 = await accepted('w4-wA-into-nsA2', 'P3 wA -> nsA2', A, w4Form, addr.nsA2);
     if (w4.response.status === 202) {
+      // Genesis 2.4.0: the wallet root names no wallet; its path is the namespace's, and it counts the write.
       const walletPath = namespaceRoot(addr.nsA2);
-      const walletProps = [];
+      const counted = (root) => root.created?.type === 'DATE' && Number(root.totalWrites) >= 1 && Number(root.contentCount) >= 1;
+      const walletRoots = [];
       for (const member of A.members) {
         const nav = await call(`P3 explorer nav ${member.url}`, 'GET', `${member.url}/v1/explorer/content/nav`);
         const clusterId = nav.json?.localCluster?.clusterId;
         if (!clusterId) {
-          walletProps.push({ member: member.url, seq: nav.seq, wallet: null });
+          walletRoots.push({ member: member.url, root: null, seq: nav.seq });
           continue;
         }
         const node = await call(`P3 explorer wallet node ${member.url}`, 'GET', `${member.url}/v1/explorer/content/clusters/${encodeURIComponent(clusterId)}/node?path=${encodeURIComponent(walletPath)}`);
-        const prop = (node.json?.properties ?? []).find((p) => p.name === 'wallet');
-        walletProps.push({ member: member.url, seq: node.seq, wallet: prop?.value ?? null });
+        const props = new Map((node.json?.properties ?? []).map((p) => [p.name, p]));
+        walletRoots.push({
+          member: member.url, seq: node.seq,
+          root: node.status === 200 ? { contentCount: props.get(WALLET_ROOT.contentCount)?.value ?? null, created: props.get(WALLET_ROOT.created) ?? null, totalWrites: props.get(WALLET_ROOT.totalWrites)?.value ?? null } : null,
+        });
         if (member === A.members[0] && w4.storagePath) {
           const content = await call(`P3 explorer content node ${member.url}`, 'GET', `${member.url}/v1/explorer/content/clusters/${encodeURIComponent(clusterId)}/node?path=${encodeURIComponent(w4.storagePath)}`);
-          const signer = (content.json?.properties ?? []).find((p) => p.name === 'wallet')?.value ?? null;
-          assert('w4-content-signer', { evidence: `requests.ndjson#${content.seq}`, expected: `content node wallet = signer ${addr.wA}`, kind: 'diagnostic', observed: signer, ok: signer === null ? null : signer === addr.wA });
+          const signer = (content.json?.properties ?? []).find((p) => p.name === RECORD.createdBy)?.value ?? null;
+          assert('w4-content-signer', { evidence: `requests.ndjson#${content.seq}`, expected: `content node ${RECORD.createdBy} = signer ${addr.wA}`, kind: 'diagnostic', observed: signer, ok: signer === null ? null : signer === addr.wA });
         }
       }
-      assert('w4-wallet-node-is-namespace', { evidence: walletProps.map((p) => `requests.ndjson#${p.seq}`).join(','), expected: `wallet property of ${walletPath} = ${addr.nsA2} on all A members`, observed: walletProps.map((p) => p.wallet), ok: walletProps.every((p) => p.wallet === addr.nsA2) ? true : walletProps.some((p) => p.wallet && p.wallet !== addr.nsA2) ? false : null });
+      assert('w4-wallet-node-is-namespace', {
+        evidence: walletRoots.map((r) => `requests.ndjson#${r.seq}`).join(','),
+        expected: `${walletPath} (the namespace's wallet root) counts the write on all A members: ${WALLET_ROOT.created} a DATE, ${WALLET_ROOT.contentCount} and ${WALLET_ROOT.totalWrites} >= 1`,
+        observed: walletRoots.map((r) => r.root && { contentCount: r.root.contentCount, created: r.root.created?.value ?? null, totalWrites: r.root.totalWrites }),
+        ok: walletRoots.every((r) => r.root && counted(r.root)) ? true : walletRoots.some((r) => r.root && !counted(r.root)) ? false : null,
+      });
     }
 
     const leaderA = await leaderOf(A);

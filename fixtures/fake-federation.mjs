@@ -47,6 +47,7 @@ async function readForm(request) {
 //   missingDuringOutage  B reads answer 200 with empty content (instead of 503) while unavailable
 //   electionRequests     consensus-status probes before a cluster replaces a leader that went down
 //   staleAfterRestart    a restarted member reports another directory digest
+//   walletRootUncounted  wallet roots report oak:contentCount and oak:totalWrites 0 (they did not count the writes)
 // Like the validator, a fake started with a token answers 401 on every route but GET /health and /health/local
 // without it, and carries sharding only on GET /v1/ops/snapshots/health (data.sharding), not on /health; federation
 // status is on GET /v1/federation only.
@@ -193,7 +194,7 @@ export async function startFederation({ directoryFile, faults = {}, token = '' }
           }
           if (!isLeader) return json(response, 307, { code: 'not_leader' }, { location: `${cluster.members[cluster.leader].url}${url.pathname}` });
           if (url.pathname === '/v1/propose-delete') return json(response, 202, { proposalId: form.proposalId });
-          const storagePath = `${namespaceRoot(namespace)}/content/page-${Date.now()}-${form.proposalId.slice(2, 10)}`;
+          const storagePath = `${namespaceRoot(namespace)}/content/page/page-${Date.now()}-${form.proposalId.slice(2, 10)}`;
           const items = cluster.content.get(namespace) ?? [];
           items.push({ message: form.message, name: storagePath.split('/').pop(), signer, storagePath });
           cluster.content.set(namespace, items);
@@ -214,7 +215,7 @@ export async function startFederation({ directoryFile, faults = {}, token = '' }
             return json(response, 503, { code: 'mount_unavailable', success: false });
           }
           const source = remote ? other(cluster) : cluster;
-          return json(response, 200, { content: (source.content.get(wallet) ?? []).map(({ message, name }) => ({ message, name })) });
+          return json(response, 200, { content: (source.content.get(wallet) ?? []).map(({ message, name }) => ({ collection: 'page', message, name })) });
         }
         if (url.pathname === '/v1/explorer/content/nav') return json(response, 200, { localCluster: { clusterId: `local-127-0-0-1-${self.port}` } });
         if (url.pathname.endsWith('/node')) {
@@ -222,8 +223,14 @@ export async function startFederation({ directoryFile, faults = {}, token = '' }
           const segments = nodePath.split('/');
           const namespace = segments[5];
           const item = (cluster.content.get(namespace) ?? []).find((entry) => entry.storagePath === nodePath);
-          if (segments.length === 6 && cluster.content.has(namespace)) return json(response, 200, { properties: [{ name: 'wallet', value: namespace }] });
-          if (item) return json(response, 200, { properties: [{ name: 'wallet', value: item.signer }] });
+          // Genesis 2.4.0: the wallet root counts its records; a record names its signer as jcr:createdBy.
+          const records = cluster.content.get(namespace) ?? [];
+          const at = { name: 'jcr:created', type: 'DATE', value: '2026-01-01T00:00:00.000Z' };
+          if (segments.length === 6 && records.length) {
+            const count = String(faults.walletRootUncounted ? 0 : records.length);
+            return json(response, 200, { properties: [at, { name: 'oak:contentCount', type: 'LONG', value: count }, { name: 'oak:totalWrites', type: 'LONG', value: count }] });
+          }
+          if (item) return json(response, 200, { properties: [at, { name: 'jcr:createdBy', type: 'STRING', value: item.signer }, { name: 'oak:message', type: 'STRING', value: item.message }] });
           return json(response, 404, { code: 'not_found' });
         }
         return json(response, 404, {});

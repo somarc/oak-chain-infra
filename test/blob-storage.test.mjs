@@ -437,8 +437,10 @@ test('member.sh restarts a member on the recorded blob store and refuses another
   }
 });
 
-// A stand-in validator for the read-back checks: one committed binary node and its blob.
-async function blobValidator({ signing, corrupt = false, storeType = 'aws' } = {}) {
+// A stand-in validator for the read-back checks: one committed binary record and its blob. The record
+// keeps its bytes in file/jcr:content (genesis 2.4.0); `legacy` serves the pre-2.4.0 record instead.
+const RECORD_PATH = '/oak:content/x/content/file/file-1-0123abcd';
+async function blobValidator({ signing, corrupt = false, legacy = false, storeType = 'aws' } = {}) {
   const bytes = Buffer.from('binary payload for the read-back check '.repeat(600));
   const sha = createHash('sha256').update(bytes).digest('hex');
   const blobId = `${sha}#${bytes.length}`;
@@ -449,7 +451,12 @@ async function blobValidator({ signing, corrupt = false, storeType = 'aws' } = {
     const json = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (url.pathname === '/health') return json(200, { blobStoreActive: true, blobStoreType: storeType });
     if (url.pathname === '/api/explore') {
-      return json(200, { properties: { 'jcr:blobId': blobId, 'jcr:data': `[Binary: ${bytes.length} bytes, id=${blobId}]`, 'oak:binaryStorageMode': 'validator' } });
+      const data = `[Binary: ${bytes.length} bytes, id=${blobId}]`;
+      const record = { contentType: 'file', 'oak:message': 'm' };
+      if (legacy) return json(200, { children: [], properties: { ...record, 'jcr:blobId': blobId, 'jcr:data': data } });
+      if (url.searchParams.get('path') === RECORD_PATH) return json(200, { children: ['file'], properties: record });
+      if (url.searchParams.get('path') === `${RECORD_PATH}/file/jcr:content`) return json(200, { children: [], properties: { 'jcr:data': data, 'jcr:mimeType': 'application/octet-stream' } });
+      return json(404, { error: 'Node not found' });
     }
     if (url.pathname.startsWith('/v1/binary/download-url/')) {
       if (!signing) return json(503, { error: 'blob_url_signing_not_configured', message: 'Set the signing keys to issue signed blob URLs' });
@@ -474,7 +481,7 @@ test('the binary read-back checks use the signed download URL and compare sha256
     const child = spawn('bash', ['-c', [
       'set -e; source "$1"',
       'binary_check_blob_store "$(curl -s --max-time 5 "$2/health")"',
-      'binary_check_oak_node "$2" /oak:content/x/file',
+      `binary_check_oak_node "$2" ${RECORD_PATH}`,
       'binary_read_back "$2" "$BINARY_BLOB_ID" "$3"',
     ].join('; '), 't', readbackLib, validator.url, file], { env: cleanEnv(extra) });
     let stdout = '';
@@ -489,6 +496,8 @@ test('the binary read-back checks use the signed download URL and compare sha256
     let result = await check(validator);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /Blob store active \(aws\)/);
+    assert.match(result.stdout, /file\/jcr:content\/jcr:data stored as Oak binary/);
+    assert.match(result.stdout, /jcr:mimeType: application\/octet-stream/);
     assert.match(result.stdout, /Signed download URL issued/);
     assert.match(result.stdout, /Read-back bytes match the upload/);
     assert.ok(validator.seen.includes(`GET /v1/binary/download-url/${validator.blobId.split('#')[0]}%23${validator.bytes.length}`), validator.seen.join('\n'));
@@ -508,6 +517,12 @@ test('the binary read-back checks use the signed download URL and compare sha256
     result = await check(validator);
     assert.equal(result.status, 1);
     assert.match(result.stdout, /Binary read-back: sha256 differs from the uploaded file/);
+    await validator.close();
+
+    validator = await blobValidator({ legacy: true, signing: true });
+    result = await check(validator);
+    assert.equal(result.status, 1, 'a record that holds its own jcr:data is the pre-2.4.0 layout');
+    assert.match(result.stdout, /Record has no file child/);
   } finally {
     await validator.close().catch(() => {});
     await rm(dir, { force: true, recursive: true });

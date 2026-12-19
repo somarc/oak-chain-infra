@@ -13,6 +13,7 @@
 
 import { randomBytes } from 'node:crypto';
 
+import { blobIdOf, contentRootOf, FILE_DATA } from '../record.mjs';
 import {
   envelopeDomain, harnessSigner, OUTCOME, reconcile, registerWallet, SIGNING, signedDeleteForm, signedWriteForm, submitForm,
 } from './client.mjs';
@@ -55,20 +56,20 @@ async function tryDomain(ctx) {
   }
 }
 
-// A committed binary write: its node on every member names the written bytes (jcr:blobId), and those
-// bytes come back identical from every member. Returns { blobId, ok }.
+// A committed binary write: its record on every member names the written bytes (the blob id of its
+// file/jcr:content/jcr:data), and those bytes come back identical from every member. Returns { blobId, ok }.
 async function checkWrittenBinary(ctx, { bytes, label, row, scenarioId }) {
   const visible = await waitPresentEverywhere(ctx.http, ctx.target, row.storagePath, { deadlineMs: ctx.convergenceMs });
   await ctx.run.writeJson(`reads/${scenarioId}-${label}.json`, { reads: visible.reads, storagePath: row.storagePath });
-  const ids = visible.reads.map((read) => read.properties?.['jcr:blobId'] ?? null);
+  const ids = visible.reads.map((read) => blobIdOf(read.properties?.[FILE_DATA]));
   const blobId = ids[0];
   const strict = compareAcrossNodes(visible.reads);
   const named = visible.present && ids.every((id) => id && id === blobId) && blobIdNames(blobId, bytes);
   ctx.run.assert({
     assertionId: `${label}.blob-id`, evidence: `reads/${scenarioId}-${label}.json`,
-    expected: `present on all ${ctx.target.size} members, identical, with one jcr:blobId naming the written ${bytes.length} bytes`,
+    expected: `present on all ${ctx.target.size} members, identical, with one ${FILE_DATA} blob id naming the written ${bytes.length} bytes`,
     observed: !visible.present ? `missing on ${visible.reads.filter((read) => read.status !== 200).map((read) => read.id).join(',')}`
-      : `jcr:blobId ${[...new Set(ids)].join(' | ')}${strict.equal ? '' : `; differing ${strict.differing.map((d) => d.name).join(',')}`}`,
+      : `blob id ${[...new Set(ids)].join(' | ')}${strict.equal ? '' : `; differing ${strict.differing.map((d) => d.name).join(',')}`}`,
     scenarioId, status: pass(named && strict.equal),
   });
   if (!visible.present || !blobId) return { blobId, ok: false };
@@ -194,11 +195,11 @@ export async function binaryConvergence(base, params) {
 // ---------------------------------------------------------------------------------------
 // F1-03 follower redirect + deletes (single, subtree, namespace) and binaries under a follower KILL
 
-// The wallet's namespace root: the storage path is <root>/<organization>/content/<name>.
+// The wallet's namespace root: the storage path is <root>/<organization>/content/<collection>/<name>.
 export function namespaceRootOf(storagePath, organization) {
-  const marker = `/${organization}/content/`;
-  const index = String(storagePath).lastIndexOf(marker);
-  return index > 0 ? storagePath.slice(0, index) : null;
+  const suffix = `/${organization}/content`;
+  const contentRoot = contentRootOf(storagePath);
+  return contentRoot.endsWith(suffix) && contentRoot.length > suffix.length ? contentRoot.slice(0, -suffix.length) : null;
 }
 
 function sameLeader(location, leaderUrl, route) {

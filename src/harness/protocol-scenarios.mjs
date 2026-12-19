@@ -52,7 +52,7 @@ export function malformedCases({ committed, other, signer, unregistered }) {
     const form = { ...buildDelete({ contentPath, key: signer.privateKey }), ...overrides };
     return { form, method: 'POST', path: DELETE, proposalId: form.proposalId };
   };
-  const otherPath = `/oak-chain/${other.address.slice(2, 4).toLowerCase()}/${other.address.slice(4, 6).toLowerCase()}/${other.address.slice(6, 8).toLowerCase()}/${other.address.toLowerCase()}/${organization}/content/page-1-${'0'.repeat(8)}`;
+  const otherPath = `/oak-chain/${other.address.slice(2, 4).toLowerCase()}/${other.address.slice(4, 6).toLowerCase()}/${other.address.slice(6, 8).toLowerCase()}/${other.address.toLowerCase()}/${organization}/content/page/page-1-${'0'.repeat(8)}`;
   const multipart = '--P9BOUNDARY\r\nContent-Disposition: form-data; name="file"; filename="x.bin"\r\nContent-Type: application/octet-stream\r\n\r\nabc';
   return [
     { body: '{"walletAddress": "0x', headers: { 'Content-Type': 'application/json' }, id: 'json-body-malformed', method: 'POST', path: WRITE },
@@ -86,9 +86,9 @@ export function malformedCases({ committed, other, signer, unregistered }) {
     { id: 'explore-traversal', method: 'GET', path: `/api/explore?path=${encodeURIComponent('/../../../etc/passwd')}` },
     { auth: true, headers: { Authorization: '' }, id: 'auth-missing', method: 'GET', path: '/v1/config' },
     { auth: true, headers: { Authorization: `Bearer wrong-${randomBytes(8).toString('hex')}` }, id: 'auth-wrong', method: 'GET', path: '/v1/config' },
-    // Legacy contentType is joined into the storage path (WriteProposalHandler: contentRoot + "/" +
-    // contentType + "-" + …) and must be refused at ingress (jackrabbit-oak #43): last, so a wrong
-    // acceptance cannot hide the cases above.
+    // Legacy contentType is joined into the storage path twice, as its own collection and in the name
+    // (WriteProposalHandler: contentRoot + "/" + collection + "/" + contentType + "-" + …), and must be
+    // refused at ingress (jackrabbit-oak #43): last, so a wrong acceptance cannot hide the cases above.
     { id: 'legacy-content-type-traversal', ...write({ contentType: '../../escape' }) },
   ];
 }

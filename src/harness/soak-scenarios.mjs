@@ -17,6 +17,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { blobIdOf, FILE_DATA } from '../record.mjs';
 import { blobEverywhere } from './blobs.mjs';
 import { classifyOperation, fetchOperation, harnessSigner, OUTCOME, signedWriteForm } from './client.mjs';
 import { DRAIN_GAUGES, guarded, queueSnapshots } from './destructive-scenarios.mjs';
@@ -377,13 +378,13 @@ export async function lowRateSoak(base, params) {
         await finishWithDigest(ctx, SID, observation);
         const checks = [];
         for (const op of writes.filter((entry) => binaries.has(entry.id) && entry.outcome === OUTCOME.COMMITTED)) {
-          const blobId = observation.members.map((member) => member.nodes[op.path]?.['jcr:blobId']).find(Boolean) ?? null;
+          const blobId = observation.members.map((member) => blobIdOf(member.nodes[op.path]?.[FILE_DATA])).find(Boolean) ?? null;
           const result = blobId ? await blobEverywhere(ctx.http, ctx.target.nodes, blobId, { bytes: binaries.get(op.id) }) : null;
           checks.push({ blobId, id: op.id, ok: Boolean(result?.readable && result.identical && result.matches) });
         }
         ctx.run.assert({
           assertionId: 'binaries.bytes', evidence: 'soak/summary.json', expected: 'each committed binary write: its bytes read back from every member equal the written bytes',
-          observed: checks.length ? `${checks.filter((check) => check.ok).length}/${checks.length}${checks.some((check) => !check.ok) ? `; ${brief(checks.filter((check) => !check.ok).map((check) => `${check.id.slice(0, 12)} ${check.blobId ?? 'no jcr:blobId'}`))}` : ''}` : 'no binary write in this soak',
+          observed: checks.length ? `${checks.filter((check) => check.ok).length}/${checks.length}${checks.some((check) => !check.ok) ? `; ${brief(checks.filter((check) => !check.ok).map((check) => `${check.id.slice(0, 12)} ${check.blobId ?? `no blob id in ${FILE_DATA}`}`))}` : ''}` : 'no binary write in this soak',
           scenarioId: SID, status: pass(checks.every((check) => check.ok)),
         });
       }

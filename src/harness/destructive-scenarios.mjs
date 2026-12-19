@@ -11,6 +11,7 @@
 
 import { randomBytes } from 'node:crypto';
 
+import { expectedRecord, RECORD } from '../record.mjs';
 import { classifyOperation, fetchOperation, harnessSigner, OUTCOME, reconcile, registerWallet, resubmit, submitWrite } from './client.mjs';
 import { STATUS } from './evidence.mjs';
 import {
@@ -215,7 +216,7 @@ const leaderAndFollowers = (ctx, leader) => {
 };
 
 function expectedValues({ id, message, organization, signer }) {
-  return { contentType: 'page', message, 'oak:proposalId': id, organization, wallet: signer.address.toLowerCase() };
+  return expectedRecord({ message, organization, proposalId: id, wallet: signer.address });
 }
 
 // The final outcome of a proposal after faults: a member that applied it answers COMMITTED from
@@ -277,7 +278,7 @@ async function leaderView(ctx, leaderUrl, op) {
   const s = status.json ?? {};
   return {
     at: Math.round(ctx.clock()), durabilityState: s.durabilityState ?? null, head: head.status, http: status.status,
-    onHead: head.status === 200 && lower(head.json?.properties?.['oak:proposalId']) === op.id, sourceState: s.sourceState ?? null, state: s.state ?? null,
+    onHead: head.status === 200 && lower(head.json?.properties?.[RECORD.proposalId]) === op.id, sourceState: s.sourceState ?? null, state: s.state ?? null,
   };
 }
 

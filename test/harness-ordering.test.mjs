@@ -18,6 +18,7 @@ import { buildModel, checkHistory, renderHistoryReport, VERDICT } from '../src/h
 import { formatSummary, listCampaigns, loadSuite, runCampaign } from '../src/harness/index.mjs';
 import { serializedPlan, twoClientPlan } from '../src/harness/ordering-scenarios.mjs';
 import { verifyEnvelopeForm } from '../src/tx.mjs';
+import { recordNodes } from '../fixtures/fake-consensus-cluster.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_PORT = 18890;
@@ -29,13 +30,13 @@ const id = (n) => `0x${String(n).padStart(8, '0')}${'ab'.repeat(28)}`;
 // ---------------------------------------------------------------------------------------
 // The checker on hand-built histories
 
-const ROOT = '/oak-chain/aa/bb/cc/0xwallet/Org/content';
+const ROOT = '/oak-chain/aa/bb/cc/0xwallet/Org/content/page';
 const write = (n, extra = {}) => ({
   accepted: true, client: 'a', id: id(n), invokedAt: n * 10, kind: 'write', outcome: 'COMMITTED', path: `${ROOT}/page-${n}-${id(n).slice(2, 10)}`, returnedAt: n * 10 + 5,
-  values: { message: `m${n}`, 'oak:proposalId': id(n) }, ...extra,
+  values: { 'oak:message': `m${n}`, 'oak:proposalId': id(n) }, ...extra,
 });
 const del = (n, target, extra = {}) => ({ accepted: true, client: 'a', id: id(n), invokedAt: n * 10, kind: 'delete', outcome: 'COMMITTED', path: target, returnedAt: n * 10 + 5, ...extra });
-const props = (op, extra = {}) => ({ message: op.values.message, 'oak:proposalId': op.id, ...extra });
+const props = (op, extra = {}) => ({ 'oak:message': op.values['oak:message'], 'oak:proposalId': op.id, ...extra });
 const members = (nodes, count = 3) => ({ members: Array.from({ length: count }, (_, member) => ({ complete: true, errors: [], id: member, nodes: structuredClone(nodes) })), scopes: [ROOT] });
 const types = (result, check) => result.checks[check].counterexamples.map((example) => example.type);
 
@@ -80,7 +81,7 @@ test('history checker: a duplicate effect, a misplaced effect and wrong values f
   const moved = checkHistory({ observation: members({ [copy]: props(w) }), ops: [w] });
   assert.ok(types(moved, 'committed-once').includes('misplaced-effect'));
   assert.ok(types(moved, 'model').includes('lost-write'));
-  const wrong = checkHistory({ observation: members({ [w.path]: props(w, { message: 'other' }) }), ops: [w] });
+  const wrong = checkHistory({ observation: members({ [w.path]: props(w, { 'oak:message': 'other' }) }), ops: [w] });
   assert.deepEqual([...new Set(types(wrong, 'committed-once'))], ['value-mismatch']);
   assert.equal(wrong.verdict, VERDICT.FAIL);
 });
@@ -102,7 +103,7 @@ test('history checker: an effect of a refused or REJECTED proposal fails; a refu
 test('history checker: divergent members, unexplained nodes and path collisions fail', () => {
   const w = write(1);
   const observation = members({ [w.path]: props(w) });
-  observation.members[2].nodes[w.path].message = 'diverged';
+  observation.members[2].nodes[w.path]['oak:message'] = 'diverged';
   const divergent = checkHistory({ observation, ops: [w] });
   assert.deepEqual(types(divergent, 'members-agree'), ['divergent-members']);
   const stray = checkHistory({ observation: members({ [w.path]: props(w), [`${ROOT}/stray`]: { 'oak:proposalId': id(77) } }), ops: [w] });
@@ -228,8 +229,8 @@ function orderingCluster(root, {
       const prefix = proposalId.slice(2, 10);
       const name = collide ? `${fields.contentType}-collide`
         : (fields.createdAt ? `${fields.contentType}-${fields.createdAt}-${prefix}` : `${fields.contentType}-${Date.now()}${writes}-${prefix}`);
-      const storagePath = `/oak-chain/${wallet.slice(2, 4)}/${wallet.slice(4, 6)}/${wallet.slice(6, 8)}/${wallet}/${fields.organization}/content/${name}`;
-      const nodeProps = { contentType: fields.contentType, message: fields.message, 'oak:proposalId': proposalId, organization: fields.organization, timestamp: String(appliedAt), wallet };
+      const storagePath = `/oak-chain/${wallet.slice(2, 4)}/${wallet.slice(4, 6)}/${wallet.slice(6, 8)}/${wallet}/${fields.organization}/content/${fields.contentType}/${name}`;
+      const nodeProps = recordNodes(storagePath, { appliedAt, fields, proposalId, wallet })[storagePath];
       queue.add(proposalId);
       const nth = writes;
       if (loseWrite && nth === 2) {

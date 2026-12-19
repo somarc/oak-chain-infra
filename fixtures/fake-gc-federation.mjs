@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 
 import { A_ID, B_ID, PUBLIC_ROUTES, listen } from './fake-federation.mjs';
 import { namespaceRoot } from '../src/federation-session.mjs';
+import { collectionOf, FILE_CONTENT } from '../src/record.mjs';
 import { testKey } from '../src/tx.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -93,23 +94,31 @@ export async function startGcFederation({ faults = {}, token = '' }) {
       state.release = { at: tick(), ids, position: 1000 };
     }
   };
+  // Genesis 2.4.0 records (src/record.mjs): a binary's bytes live in the record's file/jcr:content.
+  const created = (node) => new Date(node.timestamp).toISOString();
   const nodeBody = (nodePath, node) => ({
+    children: node.blobId ? ['file'] : [],
+    path: nodePath,
+    properties: {
+      contentType: node.contentType, 'jcr:created': created(node), 'jcr:createdBy': node.wallet, 'jcr:lastModified': created(node),
+      'jcr:lastModifiedBy': node.wallet, 'oak:message': node.message, 'oak:proposalId': node.proposalId,
+    },
+  });
+  const fileBody = (nodePath, node) => ({
     children: [],
     path: nodePath,
-    properties: Object.fromEntries(Object.entries({
-      contentType: node.contentType, 'jcr:blobId': node.blobId,
-      'jcr:data': node.blobId ? `[Binary: ${node.length} bytes, id=${node.blobId}]` : undefined,
-      message: node.message, 'oak:binaryStorageMode': node.blobId ? 'validator' : undefined, timestamp: String(node.timestamp), wallet: node.wallet,
-    }).filter(([, value]) => value !== undefined)),
+    properties: { 'jcr:data': `[Binary: ${node.length} bytes, id=${node.blobId}]`, 'jcr:lastModified': created(node), 'jcr:mimeType': 'application/octet-stream' },
   });
   const exploreB = (response, nodePath) => {
     const node = content.get(nodePath);
     if (node) return json(response, 200, nodeBody(nodePath, node));
+    const record = nodePath.endsWith(`/${FILE_CONTENT}`) ? content.get(nodePath.slice(0, -FILE_CONTENT.length - 1)) : null;
+    if (record?.blobId) return json(response, 200, fileBody(nodePath, record));
     const match = /^\/:oak-chain-binaries\/[0-9a-f]{2}\/[0-9a-f]{2}\/([0-9a-f]{64})$/.exec(nodePath);
     if (match && index.has(match[1])) return json(response, 200, { children: [], path: nodePath, properties: { refPosition: index.get(match[1]), refTime: '1' } });
     return json(response, 404, { code: 'not_found', error: 'Node not found', success: false });
   };
-  const listingB = (wallet) => ({ content: [...content.entries()].filter(([p]) => p.startsWith(`${namespaceRoot(wallet)}/`)).map(([p, node]) => ({ contentType: node.contentType, message: node.message, name: p.split('/').pop(), timestamp: node.timestamp })) });
+  const listingB = (wallet) => ({ content: [...content.entries()].filter(([p]) => p.startsWith(`${namespaceRoot(wallet)}/`)).map(([p, node]) => ({ collection: collectionOf(node.contentType), contentType: node.contentType, message: node.message, name: p.split('/').pop(), timestamp: node.timestamp })) });
   // A's mount of B: the injected faults first, then B's view.
   const mountFault = (response) => {
     if (state.gcActive && state.staleLeft > 0) {
@@ -174,8 +183,8 @@ export async function startGcFederation({ faults = {}, token = '' }) {
             state.deletesCommitted += 1;
             return json(response, 202, { proposalId: fields.proposalId });
           }
-          const storagePath = `${namespaceRoot(fields.walletAddress.toLowerCase())}/content/${fields.contentType}-${tick()}-${fields.proposalId.slice(2, 10)}`;
-          const node = { contentType: fields.contentType, message: fields.message, timestamp: 1_700_000_000_000 + content.size, wallet: fields.walletAddress.toLowerCase() };
+          const storagePath = `${namespaceRoot(fields.walletAddress.toLowerCase())}/content/${collectionOf(fields.contentType)}/${fields.contentType}-${tick()}-${fields.proposalId.slice(2, 10)}`;
+          const node = { contentType: fields.contentType, message: fields.message, proposalId: fields.proposalId, timestamp: 1_700_000_000_000 + content.size, wallet: fields.walletAddress.toLowerCase() };
           if (file) {
             node.identifier = sha(file);
             node.blobId = `${node.identifier}#${file.length}`;

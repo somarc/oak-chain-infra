@@ -715,6 +715,8 @@ B_NORTH_FILE="${ARTIFACT_ROOT}/wallet-b-beacon-north.paths"
 B_SOUTH_FILE="${ARTIFACT_ROOT}/wallet-b-beacon-south.paths"
 B_ARCHIVE_FILE="${ARTIFACT_ROOT}/wallet-b-beacon-archive.paths"
 
+# Content roots. Every write here is contentType page, which genesis 2.4.0 stores in the root's page
+# collection (<content root>/page/<record>), so record counts read <root>/page.
 A_NORTH_ROOT="$(wallet_org_content_path "$WALLET_A" "${A_ORGS[0]}")"
 A_SOUTH_ROOT="$(wallet_org_content_path "$WALLET_A" "${A_ORGS[1]}")"
 A_ARCHIVE_ROOT="$(wallet_org_content_path "$WALLET_A" "${A_ORGS[2]}")"
@@ -762,12 +764,12 @@ write_batch "cluster-b" "$B_SIZE" "$B_HTTP_BASE" "$B_HTTP_STEP" "$WALLET_B" "${B
 wait_cluster_queue_empty "cluster-a post-write" "${A_PORTS[@]}"
 wait_cluster_queue_empty "cluster-b post-write" "${B_PORTS[@]}"
 
-wait_child_count_all_ports "$A_NORTH_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-a atlas north population" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$A_SOUTH_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-a atlas south population" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$A_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-a atlas archive population" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$B_NORTH_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-b beacon north population" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$B_SOUTH_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-b beacon south population" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$B_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-b beacon archive population" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$A_NORTH_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-a atlas north population" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$A_SOUTH_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-a atlas south population" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$A_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-a atlas archive population" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$B_NORTH_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-b beacon north population" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$B_SOUTH_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-b beacon south population" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$B_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-b beacon archive population" "${ALL_PORTS[@]}"
 settle_http_idle "post-population count checks"
 
 while IFS= read -r sample_path; do
@@ -803,16 +805,16 @@ done
 wait_cluster_queue_empty "cluster-a post-individual-delete" "${A_PORTS[@]}"
 wait_cluster_queue_empty "cluster-b post-individual-delete" "${B_PORTS[@]}"
 
-wait_child_count_all_ports "$A_NORTH_ROOT" "$((WRITE_COUNT_PER_ORG - 3))" "wallet-a atlas north after individual deletes" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$B_NORTH_ROOT" "$((WRITE_COUNT_PER_ORG - 3))" "wallet-b beacon north after individual deletes" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$A_NORTH_ROOT/page" "$((WRITE_COUNT_PER_ORG - 3))" "wallet-a atlas north after individual deletes" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$B_NORTH_ROOT/page" "$((WRITE_COUNT_PER_ORG - 3))" "wallet-b beacon north after individual deletes" "${ALL_PORTS[@]}"
 
 delete_path_and_wait "cluster-a" "$A_SIZE" "$A_HTTP_BASE" "$A_HTTP_STEP" "$WALLET_A" "$A_SOUTH_ROOT" "$A_SOUTH_ROOT"
 delete_path_and_wait "cluster-b" "$B_SIZE" "$B_HTTP_BASE" "$B_HTTP_STEP" "$WALLET_B" "$B_SOUTH_ROOT" "$B_SOUTH_ROOT"
 
 wait_path_absent_all_ports "$A_SOUTH_ROOT" "wallet-a subtree delete" "${ALL_PORTS[@]}"
 wait_path_absent_all_ports "$B_SOUTH_ROOT" "wallet-b subtree delete" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$A_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-a archive survives subtree delete" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$B_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-b archive survives subtree delete" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$A_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-a archive survives subtree delete" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$B_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-b archive survives subtree delete" "${ALL_PORTS[@]}"
 
 if [ "$RUN_STABILITY_SUITE" = "true" ]; then
   run_cluster_test "$CLUSTER_A_CONFIG" "cluster-a graceful failover smoke" \
@@ -841,7 +843,7 @@ delete_path_and_wait "cluster-b" "$B_SIZE" "$B_HTTP_BASE" "$B_HTTP_STEP" "$WALLE
 wait_path_absent_all_ports "$B_WALLET_ROOT" "wallet-b full namespace delete" "${ALL_PORTS[@]}"
 wait_path_absent_all_ports "$B_NORTH_ROOT" "wallet-b north removed with wallet namespace delete" "${ALL_PORTS[@]}"
 wait_path_absent_all_ports "$B_ARCHIVE_ROOT" "wallet-b archive removed with wallet namespace delete" "${ALL_PORTS[@]}"
-wait_child_count_all_ports "$A_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "wallet-a archive still intact after wallet-b delete" "${ALL_PORTS[@]}"
+wait_child_count_all_ports "$A_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "wallet-a archive still intact after wallet-b delete" "${ALL_PORTS[@]}"
 
 wait_cluster_queue_empty "cluster-a final" "${A_PORTS[@]}"
 wait_cluster_queue_empty "cluster-b final" "${B_PORTS[@]}"
