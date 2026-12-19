@@ -463,9 +463,10 @@ export function verifyEnvelopeForm(domain, fields, { binary } = {}) {
   }
 }
 
-// The write path the validator derives from signed fields (design Q1):
-// <namespace root>/<organization>/content/<contentType>-<createdAt>-<proposalId[2..10]>. Only the
-// node name is derived here; the namespace root is the runtime's.
+// The write path the validator derives from signed fields (design Q1; genesis 2.4.0 adds the collection):
+// <namespace root>/<organization>/content/<collection>/<contentType>-<createdAt>-<proposalId[2..10]>.
+// Only the node name is derived here; record.mjs (recordPath) places it in its collection, and the
+// namespace root is the runtime's.
 export function envelopeNodeName({ contentType = 'page', createdAt, proposalId }) {
   return `${contentType}-${createdAt}-${String(proposalId).slice(2, 10).toLowerCase()}`;
 }

@@ -10,9 +10,11 @@ store; with a cloud store each keeps its own local cache under its store directo
 
 A binary travels only as the validator-hosted payload of the write proposal: a multipart `file`
 part (what `run-load-test.sh` sends for `BINARY_PERCENT` of its writes) or a base64 `binaryData`
-field. The validator stores the bytes in the cloud store and records `jcr:blobId`
-(`<sha-256>#<length>`) on the content node. Clients never upload to the store themselves and never
-send a content address.
+field. The validator stores the bytes in the cloud store and, since genesis 2.4.0, references them
+from the record's `file` child (`nt:file`): its `jcr:content` holds `jcr:data`, a binary whose blob id
+is `<sha-256>#<length>`, and `jcr:mimeType`. `/api/explore` on `<record>/file/jcr:content` renders it
+as `[Binary: <n> bytes, id=<blob id>]`. Clients never upload to the store themselves and never send a
+content address.
 
 ## Read path
 

@@ -3,6 +3,7 @@
 
 import { randomBytes } from 'node:crypto';
 
+import { expectedRecord, RECORD } from '../record.mjs';
 import { classifyOperation, harnessSigner, OUTCOME, reconcile, registerWallet, submitDelete, submitWrite } from './client.mjs';
 import { STATUS } from './evidence.mjs';
 import { findLeader, leadersIn, sampleCluster } from './observe.mjs';
@@ -252,7 +253,7 @@ export async function oneWrite({ http, run, seed, target }, params) {
     });
     if (!visible.present) continue;
 
-    const expected = { contentType: 'page', message: testCase.message, 'oak:proposalId': row.proposalId, organization, wallet: wallet.toLowerCase() };
+    const expected = expectedRecord({ message: testCase.message, organization, proposalId: row.proposalId, wallet });
     const fidelity = compareExpected(visible.reads, expected);
     run.assert({
       assertionId: 'value-fidelity', evidence: `reads/${scenarioId}.json`, expected: 'stored properties equal the submitted values on every validator',
@@ -296,8 +297,8 @@ export async function reconcileAccepted({ acceptedRecords, http, run, target }, 
     const reads = await readEverywhere(http, target, record.storagePath);
     const strict = compareAcrossNodes(reads);
     const semantic = compareAcrossNodes(reads, { ignore: VOLATILE_PROPERTIES });
-    const identity = reads.every((read) => read.properties?.['oak:proposalId'] === record.proposalId);
-    const messages = reads.map((read) => read.properties?.message ?? null);
+    const identity = reads.every((read) => read.properties?.[RECORD.proposalId] === record.proposalId);
+    const messages = reads.map((read) => read.properties?.[RECORD.message] ?? null);
     const result = {
       differing: strict.differing.map((entry) => entry.name),
       identity,
@@ -368,7 +369,7 @@ export async function mixedBatch({ http, run, seed, target }, params) {
   const convergenceMs = Number(params.convergenceSeconds ?? 60) * 1_000;
   const signer = harnessSigner(seed);
   const organization = `Harness${randomBytes(3).toString('hex')}`;
-  const expectedFor = (row) => ({ contentType: 'page', message: row.message, 'oak:proposalId': row.proposalId, organization, wallet: signer.address.toLowerCase() });
+  const expectedFor = (row) => expectedRecord({ message: row.message, organization, proposalId: row.proposalId, wallet: signer.address });
   await run.event('scenario.start', { deletesPerRound, rounds, scenarioId });
 
   const registration = await registerWallet(http, target, run, signer);
@@ -455,7 +456,7 @@ export async function mixedBatch({ http, run, seed, target }, params) {
     observed: `${deletes.length - lingering.length}/${deletes.length} removed${lingering.length ? `; still in head: ${brief(lingering.map(({ op, read }) => `${op.victim.storagePath} on ${presentOn(read.reads)}`))}` : ''}`,
     scenarioId, status: deletes.length === 0 ? STATUS.UNKNOWN : (lingering.length === 0 ? STATUS.PASS : (lingering.every(({ read }) => read.unreachable) ? STATUS.UNKNOWN : STATUS.FAIL)),
   });
-  const rewritten = lingering.filter(({ op, read }) => read.reads.some((r) => r.status === 200 && r.properties && r.properties.message !== op.victim.message));
+  const rewritten = lingering.filter(({ op, read }) => read.reads.some((r) => r.status === 200 && r.properties && r.properties[RECORD.message] !== op.victim.message));
   run.assert({
     assertionId: 'delete-routed-as-write', evidence, expected: 'no deleted node left in the head with properties rewritten by the delete',
     kind: 'diagnostic', note: 'signature of a packed DELETE applied through applyWrite (templateId 106 item routed by default)',

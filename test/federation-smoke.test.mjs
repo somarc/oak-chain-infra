@@ -24,7 +24,7 @@ test('the smoke passes against a conformant federation and seals a complete evid
   assert.ok(summary.writeRequests < 30, `bounded: ${summary.writeRequests} write requests`);
 
   for (const id of ['charter-digest-uniform-a', 'cluster-ids-differ', 'pre-directory-namespace-refused', 'directory-converged', 'directory-prev-digest',
-    'w1-nsA1-on-A-committed', 'w3-nsB1-on-A-redirect', 'w4-wallet-node-is-namespace', 'w5-stranger-not-writer', 'w6-unclaimed-namespace',
+    'w1-nsA1-on-A-committed', 'w3-nsB1-on-A-redirect', 'w4-wallet-node-is-namespace', 'w4-content-signer', 'w5-stranger-not-writer', 'w6-unclaimed-namespace',
     'd1-stranger-delete-refused', 'd2-delete-wrong-cluster', 'mount-verified-b', 'b-reads-nsA1', 'a-reads-nsB1', 'w7-removed-writer-refused',
     'no-unexpected-5xx', 'no-federation-errors-in-logs']) {
     assert.ok(rows.some((row) => row[1] === id && row[5] === 'PASS'), `${id} PASS`);
@@ -61,6 +61,15 @@ test('a second run on the same roots continues from the committed epoch', { time
   assert.ok(rows.some((row) => row[1] === 'pre-directory-namespace-refused' && row[2] === 'diagnostic' && row[5] === 'UNKNOWN'));
   await assert.rejects(runFederationSmoke(config, { env, exec, log: () => {}, now: () => new Date('2030-01-01T00:00:05Z') }), /EEXIST/,
     'an evidence directory is never reused');
+});
+
+test('a namespace wallet root that does not count a delegated write fails w4-wallet-node-is-namespace', { timeout: 60_000 }, async (t) => {
+  const { config, env, exec } = await setup(t, { walletRootUncounted: true });
+  const summary = await runFederationSmoke(config, { env, exec, log: () => {} });
+  assert.equal(summary.status, 'FAIL');
+  const rows = readTsv(path.join(summary.evidenceDir, 'assertions.tsv'));
+  assert.ok(rows.some((row) => row[1] === 'w4-wallet-node-is-namespace' && row[5] === 'FAIL'));
+  assert.ok(rows.some((row) => row[1] === 'w4-content-signer' && row[5] === 'PASS'));
 });
 
 test('an unexpected 5xx aborts the run, keeps the evidence and fails it', { timeout: 60_000 }, async (t) => {

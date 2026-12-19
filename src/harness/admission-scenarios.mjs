@@ -20,7 +20,8 @@
 
 import { randomBytes } from 'node:crypto';
 
-import { buildEnvelopeDelete, buildEnvelopeWrite, buildWrite, envelopeNodeName, newProposalId } from '../tx.mjs';
+import { expectedRecord, recordPath } from '../record.mjs';
+import { buildEnvelopeDelete, buildEnvelopeWrite, buildWrite, newProposalId } from '../tx.mjs';
 import {
   envelopeDomain, harnessSigner, OUTCOME, reconcile, registerOnMember, registerWallet, signedWriteForm, submitDelete, submitForm, submitWrite,
 } from './client.mjs';
@@ -123,7 +124,7 @@ export async function admissionEnvelope(base, params) {
   if (writeVerdict.outcome !== OUTCOME.COMMITTED) return;
   const visible = await waitPresentEverywhere(http, target, written.storagePath, { deadlineMs: ctx.convergenceMs });
   await run.writeJson('reads/F1-04g-write.json', { reads: visible.reads, storagePath: written.storagePath });
-  const expected = { contentType: 'page', message, 'oak:proposalId': captured.proposalId, organization, wallet: signer.address.toLowerCase() };
+  const expected = expectedRecord({ message, organization, proposalId: captured.proposalId, wallet: signer.address });
   const fidelity = visible.present ? compareExpected(visible.reads, expected) : { equal: false, mismatches: [] };
   const strict = compareAcrossNodes(visible.reads);
   run.assert({
@@ -133,7 +134,7 @@ export async function admissionEnvelope(base, params) {
       : (fidelity.equal && strict.equal ? 'present, exact, identical' : brief([...fidelity.mismatches, ...strict.differing])),
     scenarioId: 'F1-04g', status: pass(visible.present && fidelity.equal && strict.equal),
   });
-  const derived = `/${organization}/content/${envelopeNodeName({ contentType: 'page', createdAt: captured.createdAt, proposalId: captured.proposalId })}`;
+  const derived = recordPath(`/${organization}/content`, { contentType: 'page', millis: captured.createdAt, proposalId: captured.proposalId });
   run.assert({
     assertionId: 'write.derived-path', expected: `storagePath ends with ${derived} (derived from signed createdAt and the digest, design Q1)`, kind: 'diagnostic',
     observed: written.storagePath, scenarioId: 'F1-04g', status: pass(written.storagePath.endsWith(derived)),

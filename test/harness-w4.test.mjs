@@ -24,6 +24,7 @@ import { formatSummary, listCampaigns, loadSuite, resolveInputs, runCampaign } f
 import { readBinding } from '../src/harness/mode-scenarios.mjs';
 import { namespaceRootOf } from '../src/harness/binary-scenarios.mjs';
 import { verifyEnvelopeForm } from '../src/tx.mjs';
+import { recordNodes } from '../fixtures/fake-consensus-cluster.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_PORT = 18690;
@@ -86,8 +87,10 @@ function fakeCluster(root, {
     return { binary: null, fields: Object.fromEntries(new URLSearchParams(String(init.body))), mime: null };
   }
   const refuse = (status, code) => json({ code, error: code, success: false }, status);
+  // A member recovers a registration from the wallet's root (ServerContext: its jcr:created since genesis 2.4.0).
+  const walletRoot = (wallet) => `/oak-chain/${wallet.slice(2, 4)}/${wallet.slice(4, 6)}/${wallet.slice(6, 8)}/${wallet}`;
   const registeredOn = (id, wallet) => memory[id].registered.has(wallet)
-    || (recoverRegistration && [...content.values()].some((props) => props.wallet === wallet));
+    || (recoverRegistration && [...content.keys()].some((key) => key.startsWith(`${walletRoot(wallet)}/`)));
 
   function admit(id, fields, binary) {
     const wallet = String(fields.walletAddress).toLowerCase();
@@ -150,15 +153,13 @@ function fakeCluster(root, {
       }
       counter += 1;
       const name = fields.createdAt ? `${fields.contentType}-${fields.createdAt}-${proposalId.slice(2, 10)}` : `${fields.contentType}-${Date.now()}${counter}-${proposalId.slice(2, 10)}`;
-      const storagePath = `/oak-chain/${wallet.slice(2, 4)}/${wallet.slice(4, 6)}/${wallet.slice(6, 8)}/${wallet}/${fields.organization}/content/${name}`;
-      const props = { contentType: fields.contentType, message: fields.message, 'oak:proposalId': proposalId, organization: fields.organization, wallet };
-      if (binary?.length) {
-        const blobId = binary.length <= 4_096 ? `0x${binary.toString('hex')}#${binary.length}` : `${sha256(binary)}#${binary.length}`;
-        blobs.set(blobId, binary);
-        Object.assign(props, { 'jcr:blobId': blobId, 'jcr:data': `[Binary: ${binary.length} bytes]`, 'jcr:mimeType': fields.mimeType || mime || 'application/octet-stream' });
-      }
+      const storagePath = `/oak-chain/${wallet.slice(2, 4)}/${wallet.slice(4, 6)}/${wallet.slice(6, 8)}/${wallet}/${fields.organization}/content/${fields.contentType}/${name}`;
+      const file = binary?.length ? binary : null;
+      const blobId = file && (file.length <= 4_096 ? `0x${file.toString('hex')}#${file.length}` : `${sha256(file)}#${file.length}`);
+      if (file) blobs.set(blobId, file);
+      const nodes = recordNodes(storagePath, { appliedAt: 1_700_000_000_000 + counter, blobId, fields, file, mimeType: mime, proposalId, wallet });
       replicate(() => {
-        content.set(storagePath, props);
+        for (const [nodePath, props] of Object.entries(nodes)) content.set(nodePath, props);
         applied.set(proposalId, { kind: 'WRITE', path: storagePath });
       });
       return json({ operationId: proposalId, proposalId, settlement: 'simulated', storagePath }, 202);
@@ -204,7 +205,7 @@ function fakeCluster(root, {
         node = child;
       }
       node.properties = Object.entries(props).sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => (name === 'jcr:data'
-        ? { array: false, name, type: 'BINARY', values: [{ contentIdentity: props['jcr:blobId'], inlined: false, segmentStored: false, unreadable: 'external blob' }] }
+        ? { array: false, name, type: 'BINARY', values: [{ contentIdentity: /, id=(.+)\]$/.exec(value)[1], inlined: false, segmentStored: false, unreadable: 'external blob' }] }
         : { array: false, name, type: 'STRING', values: [value] }));
     }
     return rootNode;
@@ -302,7 +303,8 @@ test('blob ids: sha256 and inlined forms name their bytes; exports list external
     unreadableBinaries: [{ contentIdentity: 'cd#3', path: '/b', property: 'jcr:data' }],
   };
   assert.deepEqual(exportedBlobIds(exported).map((entry) => [entry.blobId, entry.paths]), [['ab#2', ['/a/@jcr:data']], ['cd#3', ['/b/@jcr:data']]]);
-  assert.equal(namespaceRootOf('/oak-chain/aa/bb/cc/0xabc/Org/content/page-1', 'Org'), '/oak-chain/aa/bb/cc/0xabc');
+  assert.equal(namespaceRootOf('/oak-chain/aa/bb/cc/0xabc/Org/content/page/page-1', 'Org'), '/oak-chain/aa/bb/cc/0xabc');
+  assert.equal(namespaceRootOf('/oak-chain/aa/bb/cc/0xabc/Org/content/page-1', 'Org'), null, 'a pre-2.4.0 path has no collection');
 });
 
 test('campaign inputs: a missing required input refuses the run, optional ones pass through', () => {

@@ -7,21 +7,31 @@
 //
 // Per-node apply-time stamps broke strict equality before 1cbca7e717 (cluster-log timestamp);
 // a semantic comparison that ignores them stays a diagnostic only and never overrides strict.
+// Since genesis 2.4.0 the log time is the record's jcr:created and jcr:lastModified (and its bytes'
+// jcr:lastModified), identical on every member.
 
-export const VOLATILE_PROPERTIES = Object.freeze(['timestamp']);
+import { FILE_CONTENT, fileContentPath, isRecord } from '../record.mjs';
+
+export const VOLATILE_PROPERTIES = Object.freeze(['jcr:created', 'jcr:lastModified', `${FILE_CONTENT}/jcr:lastModified`]);
+
+// One node from one member. Since genesis 2.4.0 a record keeps its bytes in its `file` child, so the
+// read of a record that has one folds in file/jcr:content's properties as `file/jcr:content/<name>`
+// (or `file/jcr:content` = `http <status>` when that read fails): every comparison then covers the
+// bytes node, as it covered jcr:data on the record before.
+export async function readNode(http, nodeUrl, nodePath) {
+  const response = await http.request(`${nodeUrl}/api/explore?path=${encodeURIComponent(nodePath)}`);
+  const children = Array.isArray(response.json?.children) ? response.json.children : null;
+  const properties = response.status === 200 ? { ...(response.json?.properties ?? {}) } : null;
+  if (isRecord(properties) && children?.includes('file')) {
+    const file = await http.request(`${nodeUrl}/api/explore?path=${encodeURIComponent(fileContentPath(nodePath))}`);
+    if (file.status !== 200) properties[FILE_CONTENT] = `http ${file.status}`;
+    else for (const [name, value] of Object.entries(file.json?.properties ?? {})) properties[`${FILE_CONTENT}/${name}`] = value;
+  }
+  return { children, error: response.error, properties, status: response.status };
+}
 
 export async function readEverywhere(http, target, storagePath) {
-  const query = encodeURIComponent(storagePath);
-  return Promise.all(target.nodes.map(async (node) => {
-    const response = await http.request(`${node.url}/api/explore?path=${query}`);
-    return {
-      children: Array.isArray(response.json?.children) ? response.json.children : null,
-      error: response.error,
-      id: node.id,
-      properties: response.status === 200 ? (response.json?.properties ?? {}) : null,
-      status: response.status,
-    };
-  }));
+  return Promise.all(target.nodes.map(async (node) => ({ id: node.id, ...(await readNode(http, node.url, storagePath)) })));
 }
 
 export function compareAcrossNodes(reads, { ignore = [] } = {}) {

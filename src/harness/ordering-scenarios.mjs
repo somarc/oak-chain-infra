@@ -13,12 +13,14 @@ import { createHash, randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 
-import { buildDelete, buildEnvelopeDelete, buildEnvelopeWrite, buildWrite, envelopeNodeName, newProposalId } from '../tx.mjs';
+import { contentRootOf, createdMillis, expectedRecord, recordPath } from '../record.mjs';
+import { buildDelete, buildEnvelopeDelete, buildEnvelopeWrite, buildWrite, newProposalId } from '../tx.mjs';
 import { envelopeDomain, harnessSigner, OUTCOME, reconcile, registerWallet, SIGNING, submitDelete, submitForm, submitWrite } from './client.mjs';
 import { STATUS } from './evidence.mjs';
 import { digestGate, gateSettled } from './fault-scenarios.mjs';
 import { checkHistory, isCommitted, renderHistoryReport, VERDICT } from './history.mjs';
 import { findLeader } from './observe.mjs';
+import { readNode } from './oracle.mjs';
 
 const WRITE = '/v1/propose-write';
 const DELETE = '/v1/propose-delete';
@@ -132,7 +134,7 @@ function context(base, params) {
 }
 
 function expectedValues({ id, message, organization, signer }) {
-  return { contentType: 'page', message, 'oak:proposalId': id, organization, wallet: signer.address.toLowerCase() };
+  return expectedRecord({ message, organization, proposalId: id, wallet: signer.address });
 }
 
 // Send one proposal and record it; does not wait for its outcome (settle() does). A transport failure
@@ -202,7 +204,8 @@ async function collectAppliedAt(ctx) {
   });
 }
 
-// Every node under the scopes on one member: the parent's children, then each child's properties.
+// Every node under the scopes on one member: the parent's children, then each child's properties
+// (a record's with its bytes folded in: oracle.readNode).
 async function observeMember(http, node, scopes) {
   const nodes = {};
   const errors = [];
@@ -215,8 +218,8 @@ async function observeMember(http, node, scopes) {
     }
     for (const name of listing.json.children) {
       const nodePath = `${scope}/${name}`;
-      const read = await http.request(`${node.url}/api/explore?path=${encodeURIComponent(nodePath)}`);
-      if (read.status === 200) nodes[nodePath] = read.json?.properties ?? {};
+      const read = await readNode(http, node.url, nodePath);
+      if (read.status === 200) nodes[nodePath] = read.properties;
       else if (read.status !== 404) errors.push(`${nodePath}: http ${read.status}`);
     }
   }
@@ -245,10 +248,10 @@ async function judge(ctx, scenarioId) {
     observation = await observe(ctx.http, ctx.target, scopes);
     for (const op of ctx.history) {
       if (op.kind !== 'write' || op.appliedAt !== null || !isCommitted(op)) continue;
-      const stamp = observation.members.map((member) => member.nodes[op.path]?.timestamp).find((value) => value !== undefined && Number.isFinite(Number(value)));
+      const stamp = observation.members.map((member) => createdMillis(member.nodes[op.path])).find((value) => value !== null);
       if (stamp !== undefined) {
-        op.appliedAt = Number(stamp);
-        op.appliedAtSource = 'node timestamp';
+        op.appliedAt = stamp;
+        op.appliedAtSource = 'node jcr:created';
       }
     }
     result = checkHistory({ observation, ops: ctx.history });
@@ -271,7 +274,7 @@ async function judge(ctx, scenarioId) {
   const disagreeing = readings.filter((reading) => !reading.agree);
   ctx.run.assert({
     assertionId: 'applied-at.agree', evidence: `${base}.json#appliedAtReadings`, expected: 'every member that reports a proposal\'s appliedAt reports the same value (replicated command timestamp)',
-    kind: 'diagnostic', observed: `${readings.length - disagreeing.length}/${readings.length} agree; ${ctx.history.filter((op) => op.appliedAtSource === 'status').length} from status, ${ctx.history.filter((op) => op.appliedAtSource === 'node timestamp').length} from node timestamps`,
+    kind: 'diagnostic', observed: `${readings.length - disagreeing.length}/${readings.length} agree; ${ctx.history.filter((op) => op.appliedAtSource === 'status').length} from status, ${ctx.history.filter((op) => op.appliedAtSource === 'node jcr:created').length} from node jcr:created`,
     scenarioId, status: readings.length === 0 ? STATUS.UNKNOWN : pass(disagreeing.length === 0),
   });
   return { observation, result };
@@ -489,7 +492,8 @@ export async function sameWalletCollision(base, params) {
     : buildWrite({ key, message, organization, proposalId: newProposalId() }));
   const deleteForm = (contentPath) => (envelope ? buildEnvelopeDelete({ contentPath, domain, key }) : buildDelete({ contentPath, key, proposalId: newProposalId() }));
 
-  // Setup: the node the same-target deletes remove; it also names the namespace's content root.
+  // Setup: the node the same-target deletes remove; it also names the namespace's content root
+  // (<content root>/<collection>/<name>).
   const setup = await runOp(ctx, { client: 'a', kind: 'write', label: 'setup', message: `oak harness O2-03 setup ${run.id}`, organization, signer });
   run.assert({
     assertionId: 'setup.committed', evidence: 'ledger.ndjson', expected: 'the setup write COMMITTED',
@@ -497,7 +501,7 @@ export async function sameWalletCollision(base, params) {
     status: setup.outcome === OUTCOME.UNKNOWN ? STATUS.UNKNOWN : pass(isCommitted(setup)),
   });
   if (!isCommitted(setup)) return;
-  const contentRoot = parentOf(setup.path);
+  const contentRoot = contentRootOf(setup.path);
 
   // Burst: closely timed writes, same wallet, organization and content type, all at once to one
   // leader; envelope writes even share createdAt, so their derived names differ only by the id prefix.
@@ -516,9 +520,9 @@ export async function sameWalletCollision(base, params) {
     observed: `${new Set(burstPaths).size} distinct of ${burstPaths.length}`, scenarioId, status: burstPaths.length === 0 ? STATUS.UNKNOWN : pass(new Set(burstPaths).size === burstPaths.length),
   });
   if (envelope) {
-    const derived = burstOps.filter((op) => op.path && op.path === `${contentRoot}/${envelopeNodeName({ contentType: 'page', createdAt, proposalId: op.id })}`);
+    const derived = burstOps.filter((op) => op.path && op.path === recordPath(contentRoot, { contentType: 'page', millis: createdAt, proposalId: op.id }));
     run.assert({
-      assertionId: 'burst.derived-paths', expected: `each envelope burst write is stored at <content root>/page-${createdAt}-<id prefix>`, kind: 'diagnostic',
+      assertionId: 'burst.derived-paths', expected: `each envelope burst write is stored at <content root>/page/page-${createdAt}-<id prefix>`, kind: 'diagnostic',
       observed: `${derived.length}/${burstPaths.length}`, scenarioId, status: pass(derived.length === burstPaths.length),
     });
   }
@@ -545,7 +549,7 @@ export async function sameWalletCollision(base, params) {
     if (envelope) {
       const stamp = Date.now();
       const form = writeForm(message, stamp);
-      const nodePath = `${contentRoot}/${envelopeNodeName({ contentType: 'page', createdAt: stamp, proposalId: form.proposalId })}`;
+      const nodePath = recordPath(contentRoot, { contentType: 'page', millis: stamp, proposalId: form.proposalId });
       const sendWrite = () => submitOp(ctx, { client: 'a', form, kind: 'write', label: `race-${race}-write`, leaderUrl: leader?.url, signer });
       const sendDelete = () => submitOp(ctx, { client: 'a', contentPath: nodePath, form: deleteForm(nodePath), kind: 'delete', label: `race-${race}-delete`, leaderUrl: leader?.url, signer });
       [writeOp, deleteOp] = race % 2 === 0

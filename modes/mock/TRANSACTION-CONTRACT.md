@@ -55,12 +55,25 @@ Design: W3 signed admission envelope (§2.1–2.4, §2.8). The validator side is
   - writes add `message`, `contentType`, `organization`, `namespace`, `mimeType` and `createdAt`. A binary still goes as the multipart `file` part: its SHA-256 and size are signed, not sent;
   - deletes add `contentPath` and `namespace`;
   - signed strings are sent even when empty.
-- **Write path:** derived from signed fields, `<namespace root>/<organization>/content/<contentType>-<createdAt>-<proposalId[2..10]>`.
+- **Write path:** derived from signed fields and genesis, `<namespace root>/<organization>/content/<collection>/<contentType>-<createdAt>-<proposalId[2..10]>` (see "Stored record").
 - **Refusals under `required`** (campaign `d1-admission-envelope`):
   - a legacy form: `400 envelope_required`;
   - a proposalId that is not the digest: `400 proposal_id_mismatch`;
   - a swapped binary, a tampered message or a passed deadline: a 4xx whose code the design leaves open;
   - a resent envelope: the existing duplicate refusal (`409 duplicate_proposal`).
+
+## Stored record (genesis 2.4.0)
+
+Source of truth: jackrabbit-oak `RecordContract` and `oak-segment-consensus/docs/GENESIS-AND-WRITE-SAFETY.md`, section "Record storage" ([jackrabbit-oak #52](https://github.com/somarc/jackrabbit-oak/pull/52)). `src/record.mjs` is this repo's one description of it; the harness, the fakes and the scripts follow it.
+
+- **Path:** `<content root>/<collection>/<contentType>-<millis>-<proposalId[2..10]>`. The collection is the genesis shape's (`claim` → `claims`, `attestation` → `attestations`, `asset` → `assets`, `receipt` → `receipts`), else the contentType itself (`page` → `page`). An envelope write takes `millis` from the signed `createdAt`, a legacy write from the leader's clock.
+- **Record** (`nt:unstructured`): `contentType`; `jcr:created` and `jcr:lastModified` (the replicated log time, `DATE`, identical on every member); `jcr:createdBy` and `jcr:lastModifiedBy` (the signer); `jcr:title` (the title of a JSON message); `oak:message` (verbatim), `oak:signature`, `oak:proposalId`, `oak:organization` (when there is one); payload fields as typed properties.
+- **Bytes:** the child `file` (`nt:file`), whose `jcr:content` (`oak:Resource`) holds `jcr:data` and `jcr:mimeType`. `/api/explore` renders `jcr:data` as `[Binary: <n> bytes, id=<blob id>]`; that blob id is the one `/api/blob/` and `/v1/binary/download-url/` take.
+- **Wallet root:** `jcr:created`, `jcr:lastModified` (`DATE`), `oak:contentCount`, `oak:totalWrites`.
+- **Removed:** on the record `message`, `timestamp`, `wallet`, `signature`, `source`, `organization`, `oak:title`, `oak:body`, `oak:tags`, `oak:metaJson`, `oak:payloadJson`, `jcr:blobId`, `oak:binaryStorageMode`, `jcr:data` and `jcr:mimeType`; on the wallet root `wallet`, `walletCreated`, `lastWrite`, `nodeType`, `description`, `contentCount` and `totalWrites`.
+- **HTTP JSON keys are unchanged:** `/v1/wallets/content` items keep `name`, `contentType`, `timestamp` and `message` and add `collection`; `/v1/explorer/wallets/{address}` `meta` keeps `contentCount`, `totalWrites`, `walletCreated` and `lastWrite` and drops `nodeType`.
+- **Oracles:** value fidelity compares `contentType`, `oak:message`, `oak:proposalId`, `oak:organization`, `jcr:createdBy` and `jcr:lastModifiedBy`. The oracle's read of a record folds in `file/jcr:content` (as `file/jcr:content/<name>`), so strict equality across members covers the bytes as it did when they sat on the record. The semantic diagnostic ignores the log-time dates.
+- A store is applied only by the code whose genesis version sealed it, so it never mixes layouts: these checks need a cluster initialised by #52 or later.
 
 ## Runtime gaps found against valid transactions
 

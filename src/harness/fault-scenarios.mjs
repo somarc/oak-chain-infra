@@ -15,6 +15,7 @@
 
 import { randomBytes } from 'node:crypto';
 
+import { expectedRecord, RECORD } from '../record.mjs';
 import { harnessSigner, OUTCOME, reconcile, registerWallet, resubmit, submitDelete, submitWrite } from './client.mjs';
 import { STATUS } from './evidence.mjs';
 import { createFaultController, waitMemberDown, waitSettled } from './faults.mjs';
@@ -87,7 +88,7 @@ export async function waitVisible(ctx, rows, members, deadlineMs = ctx.convergen
 }
 
 function expectedProps(row, signer) {
-  return { contentType: 'page', message: row.message, 'oak:proposalId': row.proposalId, organization: row.organization, wallet: signer.address.toLowerCase() };
+  return expectedRecord({ message: row.message, organization: row.organization, proposalId: row.proposalId, wallet: signer.address });
 }
 
 // Every row present with exactly its submitted values on the given members, identical across them.
@@ -112,7 +113,7 @@ export async function assertFidelity(ctx, { label, members, rows, scenarioId, si
 export async function stateOf(ctx, row, members) {
   const reads = await readEverywhere(ctx.http, subset(ctx.target, members), row.storagePath);
   if (reads.some((read) => read.status !== 200 && read.status !== 404)) return { reads, state: 'UNREADABLE' };
-  const applied = reads.filter((read) => read.status === 200 && read.properties?.['oak:proposalId'] === row.proposalId);
+  const applied = reads.filter((read) => read.status === 200 && read.properties?.[RECORD.proposalId] === row.proposalId);
   if (applied.length === reads.length) return { reads, state: 'APPLIED' };
   if (reads.every((read) => read.status === 404)) return { reads, state: 'ABSENT' };
   return { reads, state: 'DIVERGENT' };
