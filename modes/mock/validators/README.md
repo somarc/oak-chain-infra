@@ -89,7 +89,10 @@ base port, socket buffers, wallet keystore) and these environment variables. An 
 leaves the property at the validator's default. `GET /v1/config` (`oak-chain config show`, or
 `config changed` for what differs from the defaults) shows what is in effect.
 
-- Sharding: `OAK_SHARDING_LOCAL_PREFIXES` (turns sharding on), `OAK_SHARDING_REMOTE_ROUTES`.
+- Sharding: `OAK_SHARDING_LOCAL_PREFIXES` (turns sharding on), `OAK_SHARDING_REMOTE_ROUTES`,
+  `OAK_SHARDING_REMOTE_TOKEN=validator` (remote mounts send the shared validator token; without it they get
+  401 from the other clusters' segment routes and no cluster reads another shard; needs a jar with sharding
+  `remote.token`, jackrabbit-oak c02304f182 or later).
 - Federation: `OAK_FEDERATION_ENTERPRISE_ID`, `OAK_FEDERATION_MODE`, `OAK_FEDERATION_REGISTRY`,
   `OAK_FEDERATION_DIRECTORY_FILE`, `OAK_FEDERATION_POLL_MS`, `OAK_FEDERATION_RPC_URL`.
 - Segment GC: `OAK_GC_ENABLED`, `OAK_GC_TAIL_INTERVAL_MS`, `OAK_GC_FULL_INTERVAL_MS`,
