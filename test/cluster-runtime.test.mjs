@@ -123,6 +123,22 @@ test('the java on PATH is asked once per PATH and JAVA_HOME, the way start-clust
   assert.equal(await missing.javaHomeOnPath({ PATH: '' }), null);
 });
 
+test('the default JDK is asked of java-runtime.sh, once per declared release', async () => {
+  const calls = [];
+  const describer = createRuntimeDescriber({
+    execFileImpl: (file, args, options, callback) => {
+      calls.push([file, args[1], path.basename(args[3]), options.env.OAK_JAVA_MAJOR]);
+      callback(null, options.env.OAK_JAVA_MAJOR === '99' ? '' : `/jdk-${options.env.OAK_JAVA_MAJOR ?? 25}\n`, '');
+    },
+  });
+  assert.equal(await describer.defaultJavaHome({}), '/jdk-25');
+  assert.equal(await describer.defaultJavaHome({}), '/jdk-25');
+  assert.equal(await describer.defaultJavaHome({ OAK_JAVA_MAJOR: '27' }), '/jdk-27');
+  assert.equal(await describer.defaultJavaHome({ OAK_JAVA_MAJOR: '99' }), null, 'none installed: no default');
+  assert.deepEqual(calls.map((call) => call[0]), ['bash', 'bash', 'bash']);
+  assert.ok(calls.every((call) => call[1] === 'source "$1" && oak_java_default_home' && call[2] === 'java-runtime.sh'));
+});
+
 test('security comes from /v1/config with the token; failures are visible, not healthy', async () => {
   // A real config.v1 body (fixtures/v1-config.json), with ingress turned on.
   const body = JSON.parse(await readFile(path.join(repoRoot, 'fixtures/v1-config.json'), 'utf8'));

@@ -416,8 +416,11 @@ export async function probeCluster(config, deps = {}) {
       ? await probeSecurity(fetchImpl, member.port, config.authToken, timeoutMs)
       : null;
   }));
-  // Without a recorded JDK the next start runs the java on PATH; say which one that is.
-  const nextHome = config.next.javaHome || (await runtime.javaHomeOnPath?.(config.childEnv)) || null;
+  // Without a recorded JDK the next start runs the installed JDK of the declared release, else the java
+  // on PATH (start-cluster.sh); say which one that is.
+  const defaultHome = config.next.javaHome ? null : (await runtime.defaultJavaHome?.(config.childEnv)) || null;
+  const nextHome = config.next.javaHome || defaultHome || (await runtime.javaHomeOnPath?.(config.childEnv)) || null;
+  const nextSource = config.next.javaHome ? 'env' : defaultHome ? 'default' : 'path';
   const [trustedKeys, nextJava, nextJar] = await Promise.all([
     trustedKeyCount(config.trustedKeysFile),
     runtime.jdkVersionOf(nextHome),
@@ -431,7 +434,7 @@ export async function probeCluster(config, deps = {}) {
     at: Date.now(),
     blob: { types: [...new Set(members.map((member) => member.blobStoreType).filter(Boolean))] },
     members,
-    next: { javaHome: nextHome, jarLabel: nextJar, javaVersion: nextJava },
+    next: { javaHome: nextHome, jarLabel: nextJar, javaVersion: nextJava, source: nextSource },
     ops,
     quorum: quorumSummary(config, members),
     sidecars: { observer: sidecar(observerPid), sleep: sidecar(sleepPid), watchdog: sidecar(watchdogPid) },
@@ -751,14 +754,15 @@ export function peerJdkHome(config, snapshot, exclude = null) {
   return homes.size === 1 ? [...homes][0] : null;
 }
 
-// Warns when no JDK is recorded and the java on PATH is not the one the members run, or null.
+// Warns when no JDK is recorded and the JDK a cluster start would run is not the one the members run, or null.
 export function pathJdkWarning(config, snapshot) {
   const peers = peerJdkHome(config, snapshot);
   const next = snapshot.next;
   if (!peers || !next?.javaHome || next.javaHome === peers) return null;
   const members = snapshot.members.find((member) => member.runtime?.jdkHome === peers).runtime.jdkVersion ?? peers;
   const onPath = next.javaVersion ?? next.javaHome;
-  return `java on PATH is ${onPath}, members run ${members}: u and r keep ${members}, a cluster start would use ${onPath}`;
+  const which = next.source === 'default' ? `the installed JDK ${onPath} is next` : `java on PATH is ${onPath}`;
+  return `${which}, members run ${members}: u and r keep ${members}, a cluster start would use ${onPath}`;
 }
 
 // What changed outside this console since its last operation ended, or null.
@@ -1004,7 +1008,9 @@ export function renderConsole(view) {
   const ingressText = ingress === 'ml-dsa-65' ? paint(color, 'green', '● ml-dsa-65') : paint(color, 'dim', '○ off');
   const java = config.next.javaHome
     ? `java ${snapshot.next?.javaVersion ?? tildePath(config.next.javaHome, config.home)}`
-    : `java on PATH${snapshot.next?.javaVersion ? ` (${snapshot.next.javaVersion})` : ''}`;
+    : snapshot.next?.source === 'default'
+      ? `java ${snapshot.next.javaVersion ?? tildePath(snapshot.next.javaHome, config.home)} (installed)`
+      : `java on PATH${snapshot.next?.javaVersion ? ` (${snapshot.next.javaVersion})` : ''}`;
   const jar = config.next.jar && !(ui.build && config.jarFromRecord)
     ? `jar ${snapshot.next?.jarLabel ?? path.basename(config.next.jar)}` : 'workspace jar';
   const toggles = [

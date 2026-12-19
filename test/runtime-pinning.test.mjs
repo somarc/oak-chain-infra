@@ -154,6 +154,8 @@ test('member.sh restarts a member with the recorded JDK and ingress mode and ref
     const started = member({});
     assert.equal(started.status, 0, started.stdout + started.stderr);
     assert.ok(started.stdout.includes(`Java: ${jdk}`), started.stdout);
+    assert.match(started.stdout, /The cluster was started on JDK 27, not 25; restart the whole cluster to move it/,
+      'a restart keeps its peers\' JDK and says so');
     assert.equal((await readFile(path.join(dir, 'java-args.txt.member'), 'utf8')).trim(), `${jdk}|ml-dsa-65`);
   } finally {
     await rm(dir, { force: true, recursive: true });
@@ -253,7 +255,7 @@ async function clusterTree(dir, env) {
   // A JDK whose java reports its own java.home, as start-cluster.sh reads it.
   const jdk = path.join(dir, 'jdk-resolvable');
   await executable(path.join(jdk, 'bin/java'), `#!/bin/bash\necho "    java.home = ${jdk}" >&2\n`);
-  await writeFile(path.join(jdk, 'release'), 'JAVA_VERSION="27.0.1.1"\n');
+  await writeFile(path.join(jdk, 'release'), 'JAVA_VERSION="25.0.5.1"\n');
   const root = path.join(dir, 'root');
   await mkdir(path.join(root, 'pids'), { recursive: true });
   await writeFile(path.join(root, 'cluster-keystore.properties'), 'walletAddress=0x00000000000000000000000000000000000000aa\n');
@@ -295,7 +297,7 @@ test('start-cluster.sh records the JDK, refuses a bad one, and starts the servic
     const good = await start({ OAK_JAVA_HOME: jdk, EXTRA_JAVA_OPTS: '-Doak.gc.backoff=0', OAK_GC_TAIL_INTERVAL_MS: '60000',
       OAK_SHARDING_LOCAL_PREFIXES: '00-7f', OAK_SHARDING_REMOTE_ROUTES: '80-ff=http://127.0.0.1:8190;ab-ff=http://127.0.0.1:8290' });
     assert.equal(good.code, 0, good.output);
-    assert.match(good.output, /• Java: 27\.0\.1\.1 /);
+    assert.match(good.output, /• Java: 25\.0\.5\.1 /);
     const record = (await readFile(path.join(root, 'pids/cluster-launch.env'), 'utf8')).split('\n');
     assert.ok(record.includes(`OAK_JAVA_HOME=${jdk}`), record.join('\n'));
     assert.ok(record.includes('OAK_CONSENSUS_INGRESS_AUTH=off'), record.join('\n'));
@@ -308,6 +310,39 @@ test('start-cluster.sh records the JDK, refuses a bad one, and starts the servic
   } finally {
     await rm(dir, { force: true, recursive: true });
   }
+});
+
+test('start-cluster.sh runs the declared JDK release only, unless OAK_JAVA_ANY=1', { timeout: 60_000 }, async () => {
+  const { dir, env } = await fixture();
+  try {
+    const { root, services, start } = await clusterTree(dir, env);
+    const jdk27 = path.join(dir, 'jdk-27-resolvable');
+    await executable(path.join(jdk27, 'bin/java'), `#!/bin/bash\necho "    java.home = ${jdk27}" >&2\n`);
+    await writeFile(path.join(jdk27, 'release'), 'JAVA_VERSION="27.0.1.1"\n');
+
+    const refused = await start({ OAK_JAVA_HOME: jdk27 });
+    assert.equal(refused.code, 1, refused.output);
+    assert.match(refused.output, /Members run JDK 25, the release the product's CI tests, not 27/);
+    assert.match(refused.output, /OAK_JAVA_ANY=1 runs another JDK for an experiment/);
+    await assert.rejects(readFile(services), 'refused before anything was started');
+
+    const experiment = await start({ OAK_JAVA_HOME: jdk27, OAK_JAVA_ANY: '1' });
+    assert.equal(experiment.code, 0, experiment.output);
+    assert.match(experiment.output, /OAK_JAVA_ANY=1: members run JDK 27, not 25, which CI does not test/);
+    const record = await readFile(path.join(root, 'pids/cluster-launch.env'), 'utf8');
+    assert.ok(record.includes(`OAK_JAVA_HOME=${jdk27}\n`), 'the experiment\'s JDK is recorded for member restarts');
+
+    const declared = await start({ OAK_JAVA_HOME: jdk27, OAK_JAVA_MAJOR: '27' });
+    assert.equal(declared.code, 0, declared.output);
+    assert.doesNotMatch(declared.output, /OAK_JAVA_ANY/);
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test('oak_java_major reads the feature release of a JAVA_VERSION value', () => {
+  const result = sourced('for v in 25.0.5.1 27 1.8.0_431 21.0.5 unknown ""; do printf "%s|" "$(oak_java_major "$v")"; done', { PATH: process.env.PATH });
+  assert.equal(result.stdout, '25|27|8|21|||', result.stderr);
 });
 
 // A jar-shaped zip: the class start-cluster.sh looks for, and a manifest stamped like a --build jar unless revision is null.

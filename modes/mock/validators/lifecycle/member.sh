@@ -17,6 +17,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/detach.sh"
 # shellcheck source=lib/launch-record.sh
 source "$SCRIPT_DIR/lib/launch-record.sh"
+# shellcheck source=lib/java-runtime.sh
+source "$SCRIPT_DIR/lib/java-runtime.sh"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-$SCRIPT_DIR/../debug/run-validator-node.sh}"
 CLUSTER_RUNTIME_ROOT="${CLUSTER_RUNTIME_ROOT:-$HOME/oak-chain}"
 PID_DIR="${PID_DIR:-$CLUSTER_RUNTIME_ROOT/pids}"
@@ -266,6 +268,10 @@ start_member() {
   fi
   if [ -n "${OAK_JAVA_HOME:-}" ]; then
     echo "  Java: $OAK_JAVA_HOME"
+    java_major="$(oak_java_major "$(oak_java_version "$OAK_JAVA_HOME")")"
+    if [ "$java_major" != "$OAK_JAVA_MAJOR" ]; then
+      echo "  ⚠️  The cluster was started on JDK ${java_major:-unknown}, not $OAK_JAVA_MAJOR; restart the whole cluster to move it."
+    fi
   fi
   if ! oak_detach "$pid_file" "$start_log" "$VALIDATOR_SCRIPT" "$node"; then
     echo "❌ Launch failed for validator-$node; see $start_log"
