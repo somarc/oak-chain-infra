@@ -264,6 +264,9 @@ if [ -n "${OAK_JAVA_HOME:-}" ] && [ ! -x "$OAK_JAVA_HOME/bin/java" ]; then
   echo "❌ OAK_JAVA_HOME has no bin/java: $OAK_JAVA_HOME"
   exit 1
 fi
+if [ -z "${OAK_JAVA_HOME:-}" ]; then
+  OAK_JAVA_HOME="$(oak_java_default_home)"
+fi
 OAK_JAVA_HOME="$(oak_java_resolve_home)"
 if [ -n "$OAK_JAVA_HOME" ] && [ -x "$OAK_JAVA_HOME/bin/java" ]; then
   export OAK_JAVA_HOME
@@ -271,6 +274,15 @@ if [ -n "$OAK_JAVA_HOME" ] && [ -x "$OAK_JAVA_HOME/bin/java" ]; then
 else
   unset OAK_JAVA_HOME
   echo "• Java: java on PATH (java.home unknown; not recorded)"
+fi
+java_major="$(oak_java_major "$(oak_java_version "${OAK_JAVA_HOME:-/nonexistent}")")"
+if [ "$java_major" != "$OAK_JAVA_MAJOR" ]; then
+  if [ "${OAK_JAVA_ANY:-0}" != 1 ]; then
+    echo "❌ Members run JDK $OAK_JAVA_MAJOR, the release the product's CI tests, not ${java_major:-an unknown JDK}."
+    echo "   Install JDK $OAK_JAVA_MAJOR or point OAK_JAVA_HOME at one. OAK_JAVA_ANY=1 runs another JDK for an experiment."
+    exit 1
+  fi
+  echo "⚠️  OAK_JAVA_ANY=1: members run JDK ${java_major:-unknown}, not $OAK_JAVA_MAJOR, which CI does not test."
 fi
 
 # Aeron ingress authentication (oak-segment-consensus IngressAuth): off, or ml-dsa-65 with each member's

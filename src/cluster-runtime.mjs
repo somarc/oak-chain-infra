@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { FILE_SUFFIX, PIDS } from './validator-config.mjs';
 
@@ -94,8 +95,11 @@ function run(execFileImpl, file, args) {
   });
 }
 
+const JAVA_RUNTIME_SH = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
+  '../modes/mock/validators/lifecycle/lib/java-runtime.sh');
+
 /**
- * { describe, jdkVersionOf, jarLabelOf, javaHomeOnPath }. describe({ pid, command }) -> { jdkHome, jdkVersion, jar,
+ * { describe, jdkVersionOf, jarLabelOf, defaultJavaHome, javaHomeOnPath }. describe({ pid, command }) -> { jdkHome, jdkVersion, jar,
  * jarLabel, ingressAuth }, the ingress mode read from the member's --config directory. A member launched with a bare
  * `java` is resolved once through lsof; a jar's manifest is read once per path and mtime.
  */
@@ -159,7 +163,20 @@ export function createRuntimeDescriber({ execFileImpl = execFile, readFileImpl =
     }
     return homeByPath.get(key);
   };
-  return { describe, jarLabelOf: labelOf, javaHomeOnPath, jdkVersionOf: versionOf };
+  // The JDK start-cluster.sh runs when no OAK_JAVA_HOME is given and one of the declared release is
+  // installed: asked of the same shell function, once per OAK_JAVA_MAJOR.
+  const homeByMajor = new Map();
+  const defaultJavaHome = (env = process.env) => {
+    const key = env.OAK_JAVA_MAJOR ?? '';
+    if (!homeByMajor.has(key)) {
+      homeByMajor.set(key, new Promise((resolve) => {
+        execFileImpl('bash', ['-c', 'source "$1" && oak_java_default_home', 'oak', JAVA_RUNTIME_SH], { env, timeout: 5_000 },
+          (_error, stdout) => resolve(String(stdout ?? '').trim() || null));
+      }));
+    }
+    return homeByMajor.get(key);
+  };
+  return { defaultJavaHome, describe, jarLabelOf: labelOf, javaHomeOnPath, jdkVersionOf: versionOf };
 }
 
 /** The effective value of one property in a GET /v1/config body (contract config.v1), or null. */

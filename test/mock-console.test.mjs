@@ -654,6 +654,9 @@ test('help, the ingress toggle and hints guide the next action', async () => {
     pathDiffers.next = { javaHome: '/jdk21', jarLabel: null, javaVersion: '21.0.5' };
     assert.match(frame(pathDiffers), /▲ java on PATH is 21\.0\.5, members run 27\.0\.1\.1: u and r keep 27\.0\.1\.1, a cluster start would use 21\.0\.5/);
     assert.match(frame(pathDiffers), /next start  java on PATH \(21\.0\.5\) · workspace jar/);
+    pathDiffers.next = { javaHome: '/jdk25', jarLabel: null, javaVersion: '25.0.5.1', source: 'default' };
+    assert.match(frame(pathDiffers), /▲ the installed JDK 25\.0\.5\.1 is next, members run 27\.0\.1\.1: u and r keep 27\.0\.1\.1, a cluster start would use 25\.0\.5\.1/);
+    assert.match(frame(pathDiffers), /next start  java 25\.0\.5\.1 \(installed\) · workspace jar/);
     pathDiffers.next = { javaHome: '/jdk27', jarLabel: null, javaVersion: '27.0.1.1' };
     assert.doesNotMatch(frame(pathDiffers), /java on PATH is/);
     const narrow = stripAnsi(renderConsole({ config, height: 30, now: 0, snapshot: split, ui: initialUiState(), width: 120 }).join('\n'));
@@ -764,7 +767,7 @@ test('probe reports each member\'s runtime and security with the console token',
     assert.equal(snapshot.members[1].security, null, 'members that are down are not asked');
     assert.deepEqual(auth, ['Bearer console-token']);
     assert.equal(snapshot.trustedKeys, 3);
-    assert.deepEqual(snapshot.next, { javaHome: '/jdk27', jarLabel: null, javaVersion: '27.0.1.1' });
+    assert.deepEqual(snapshot.next, { javaHome: '/jdk27', jarLabel: null, javaVersion: '27.0.1.1', source: 'env' });
 
     // Without a recorded JDK the snapshot names the java a start would run from PATH.
     const unpinned = await resolveConsoleConfig({
@@ -774,8 +777,15 @@ test('probe reports each member\'s runtime and security with the console token',
     const asked = [];
     const onPath = { ...runtime, javaHomeOnPath: async (env) => { asked.push(env.CLUSTER_RUNTIME_ROOT); return '/jdk27'; } };
     assert.deepEqual((await probeCluster(unpinned, { fetchImpl, psImpl, runtime: onPath })).next,
-      { javaHome: '/jdk27', jarLabel: null, javaVersion: '27.0.1.1' });
+      { javaHome: '/jdk27', jarLabel: null, javaVersion: '27.0.1.1', source: 'path' });
     assert.deepEqual(asked, [root], 'asked with the environment the scripts run in');
+
+    // An installed JDK of the declared release comes before the java on PATH, as start-cluster.sh picks it.
+    const installed = { ...onPath, defaultJavaHome: async () => '/jdk25', jdkVersionOf: async (home) => (home === '/jdk25' ? '25.0.5.1' : null) };
+    asked.length = 0;
+    assert.deepEqual((await probeCluster(unpinned, { fetchImpl, psImpl, runtime: installed })).next,
+      { javaHome: '/jdk25', jarLabel: null, javaVersion: '25.0.5.1', source: 'default' });
+    assert.deepEqual(asked, [], 'PATH is not asked when the declared release is installed');
   } finally {
     await rm(root, { force: true, recursive: true });
   }
