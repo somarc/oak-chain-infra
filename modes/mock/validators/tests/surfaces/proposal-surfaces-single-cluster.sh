@@ -493,6 +493,8 @@ SECONDARY_NORTH_FILE="${ARTIFACT_ROOT}/secondary-atlas-north.paths"
 SECONDARY_SOUTH_FILE="${ARTIFACT_ROOT}/secondary-atlas-south.paths"
 SECONDARY_ARCHIVE_FILE="${ARTIFACT_ROOT}/secondary-atlas-archive.paths"
 
+# Content roots. Every write here is contentType page, which genesis 2.4.0 stores in the root's page
+# collection (<content root>/page/<record>), so record counts read <root>/page.
 PRIMARY_NORTH_ROOT="$(wallet_org_content_path "$PRIMARY_WALLET" "${ORGS[0]}")"
 PRIMARY_SOUTH_ROOT="$(wallet_org_content_path "$PRIMARY_WALLET" "${ORGS[1]}")"
 PRIMARY_ARCHIVE_ROOT="$(wallet_org_content_path "$PRIMARY_WALLET" "${ORGS[2]}")"
@@ -534,12 +536,12 @@ write_batch "$SECONDARY_WALLET" "${ORGS[2]}" "$WRITE_COUNT_PER_ORG" "$SECONDARY_
 
 wait_cluster_queue_empty "post-write"
 
-wait_child_count_all_ports "$PRIMARY_NORTH_ROOT" "$WRITE_COUNT_PER_ORG" "primary north population"
-wait_child_count_all_ports "$PRIMARY_SOUTH_ROOT" "$WRITE_COUNT_PER_ORG" "primary south population"
-wait_child_count_all_ports "$PRIMARY_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "primary archive population"
-wait_child_count_all_ports "$SECONDARY_NORTH_ROOT" "$WRITE_COUNT_PER_ORG" "secondary north population"
-wait_child_count_all_ports "$SECONDARY_SOUTH_ROOT" "$WRITE_COUNT_PER_ORG" "secondary south population"
-wait_child_count_all_ports "$SECONDARY_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "secondary archive population"
+wait_child_count_all_ports "$PRIMARY_NORTH_ROOT/page" "$WRITE_COUNT_PER_ORG" "primary north population"
+wait_child_count_all_ports "$PRIMARY_SOUTH_ROOT/page" "$WRITE_COUNT_PER_ORG" "primary south population"
+wait_child_count_all_ports "$PRIMARY_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "primary archive population"
+wait_child_count_all_ports "$SECONDARY_NORTH_ROOT/page" "$WRITE_COUNT_PER_ORG" "secondary north population"
+wait_child_count_all_ports "$SECONDARY_SOUTH_ROOT/page" "$WRITE_COUNT_PER_ORG" "secondary south population"
+wait_child_count_all_ports "$SECONDARY_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "secondary archive population"
 settle_http_idle "post-population count checks"
 
 while IFS= read -r sample_path; do
@@ -566,16 +568,16 @@ for path in "${SECONDARY_INDIVIDUAL_DELETES[@]}"; do
 done
 
 wait_cluster_queue_empty "post-individual-delete"
-wait_child_count_all_ports "$PRIMARY_NORTH_ROOT" "$((WRITE_COUNT_PER_ORG - 3))" "primary north after individual deletes"
-wait_child_count_all_ports "$SECONDARY_NORTH_ROOT" "$((WRITE_COUNT_PER_ORG - 3))" "secondary north after individual deletes"
+wait_child_count_all_ports "$PRIMARY_NORTH_ROOT/page" "$((WRITE_COUNT_PER_ORG - 3))" "primary north after individual deletes"
+wait_child_count_all_ports "$SECONDARY_NORTH_ROOT/page" "$((WRITE_COUNT_PER_ORG - 3))" "secondary north after individual deletes"
 
 delete_path_and_wait "$PRIMARY_WALLET" "$PRIMARY_SOUTH_ROOT" "$PRIMARY_SOUTH_ROOT"
 delete_path_and_wait "$SECONDARY_WALLET" "$SECONDARY_SOUTH_ROOT" "$SECONDARY_SOUTH_ROOT"
 
 wait_path_absent_all_ports "$PRIMARY_SOUTH_ROOT" "primary subtree delete"
 wait_path_absent_all_ports "$SECONDARY_SOUTH_ROOT" "secondary subtree delete"
-wait_child_count_all_ports "$PRIMARY_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "primary archive survives subtree delete"
-wait_child_count_all_ports "$SECONDARY_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "secondary archive survives subtree delete"
+wait_child_count_all_ports "$PRIMARY_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "primary archive survives subtree delete"
+wait_child_count_all_ports "$SECONDARY_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "secondary archive survives subtree delete"
 
 if [ "$RUN_STABILITY_SUITE" = "true" ]; then
   run_logged_script "single-cluster graceful failover smoke" \
@@ -613,7 +615,7 @@ delete_path_and_wait "$SECONDARY_WALLET" "$SECONDARY_WALLET_ROOT" "$SECONDARY_WA
 wait_path_absent_all_ports "$SECONDARY_WALLET_ROOT" "secondary full namespace delete"
 wait_path_absent_all_ports "$SECONDARY_NORTH_ROOT" "secondary north removed with wallet namespace delete"
 wait_path_absent_all_ports "$SECONDARY_ARCHIVE_ROOT" "secondary archive removed with wallet namespace delete"
-wait_child_count_all_ports "$PRIMARY_ARCHIVE_ROOT" "$WRITE_COUNT_PER_ORG" "primary archive still intact after secondary delete"
+wait_child_count_all_ports "$PRIMARY_ARCHIVE_ROOT/page" "$WRITE_COUNT_PER_ORG" "primary archive still intact after secondary delete"
 
 wait_cluster_queue_empty "final"
 

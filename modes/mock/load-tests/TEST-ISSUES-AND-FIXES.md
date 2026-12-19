@@ -70,7 +70,7 @@ content_path="${WALLET_ROOT}/test-gc-${TIMESTAMP}/content-${i}"
 
 Validators no longer use a content-addressed local daemon for binaries. A binary is uploaded only as the
 validator-hosted payload of the write, stored in the cluster's cloud blob store (AWS S3, Cloudflare R2 or
-Azure Blob), and its node carries `jcr:blobId`; it is read back through
+Azure Blob), and its record's `file/jcr:content` holds it as `jcr:data` (genesis 2.4.0); it is read back through
 `GET /v1/binary/download-url/{blobId}`. See `../validators/tests/integration/test-binary-upload.sh`.
 
 ---
@@ -112,7 +112,7 @@ npx serve -p 3000
 |-------|--------|----------|-----|
 | macOS `head -n -1` | ✅ Fixed | High | Use `sed '$d'` |
 | Path sharding | ✅ Fixed | Critical | Use wallet-sharded paths |
-| Content-address property missing | ✅ Obsolete | — | Binaries live in the cloud blob store (`jcr:blobId`) |
+| Content-address property missing | ✅ Obsolete | — | Binaries live in the cloud blob store (`file/jcr:content/jcr:data`) |
 | EDS not working | 🔍 Separate | Low | Restart EDS server |
 
 ---

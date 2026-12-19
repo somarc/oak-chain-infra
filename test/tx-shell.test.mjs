@@ -62,7 +62,7 @@ async function startValidatingLeader() {
         return reply(400, { error: reason });
       }
       seen.accepted.push({ kind, wallet: fields.walletAddress });
-      const storagePath = op === 'write' ? `/oak-chain/${fields.walletAddress}/${fields.organization ?? 'default'}/content/${fields.proposalId.slice(2, 10)}` : fields.contentPath;
+      const storagePath = op === 'write' ? `/oak-chain/${fields.walletAddress}/${fields.organization ?? 'default'}/content/${fields.contentType ?? 'page'}/${fields.contentType ?? 'page'}-1-${fields.proposalId.slice(2, 10)}` : fields.contentPath;
       return reply(202, { operationId: fields.proposalId, proposalId: fields.proposalId, storagePath });
     });
   });
@@ -104,7 +104,7 @@ test('shell builders send only conformant transactions (cluster lib, suite-lib, 
       submit_delete "$LEADER" "$w" "$p"
       submit_write "$LEADER" 0x3300000000000000000000000000000000000000 x || echo "unheld rc=$?"`], { cwd: repoRoot, env });
     const [write, del, unheld, unheldStatus] = lib.trim().split('\n');
-    assert.match(write, /^202\|0x[0-9a-f]{64}\|\/oak-chain\/0x33[0-9a-f]{38}\/AtlasNorth\/content\/[0-9a-f]+\|\{/);
+    assert.match(write, /^202\|0x[0-9a-f]{64}\|\/oak-chain\/0x33[0-9a-f]{38}\/AtlasNorth\/content\/page\/page-1-[0-9a-f]{8}\|\{/);
     assert.match(del, /^202\|0x[0-9a-f]{64}\|/);
     assert.match(unheld, /^000\|\|\|\{"error":"could not build a signed write/);
     assert.equal(unheldStatus, 'unheld rc=1');

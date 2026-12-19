@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { readTsv, setupFederation } from '../fixtures/fake-federation.mjs';
 import { startGcFederation } from '../fixtures/fake-gc-federation.mjs';
 import {
-  GC_TEST_JAVA_OPTS, GC_TEST_PROFILE, binaryIndexPath, classifyItemRead, classifyListingRead, evaluateBinaryDeletes, evaluateReader, evaluateSegmentGc,
+  GC_TEST_JAVA_OPTS, GC_TEST_PROFILE, binaryIndexPath, classifyItemRead, classifyListingRead, evaluateBinaryDeletes, evaluateReader, evaluateSegmentGc, readPathOf,
   gcDefaultSettingsProblems, gcOptionsFromEnv, gcPlan, gcProfileMismatches, gcSettingsIn, gcStatusProblems, gcTestSettingsProblems,
   recordRuns, runFederationGc, staggerOf,
 } from '../src/federation-gc.mjs';
@@ -124,18 +124,23 @@ test('binary index paths come from <sha-256>[#length] blob ids only', () => {
 
 test('A reads through the mount: content or a mount 503 for control; absent only once the delete was submitted', () => {
   const control = { kind: 'message', message: 'm' };
-  const ok = { json: { properties: { message: 'm' } }, status: 200 };
+  const ok = { json: { properties: { 'oak:message': 'm' } }, status: 200 };
   assert.equal(classifyItemRead(ok, control), 'content');
+  assert.equal(classifyItemRead({ json: { properties: { message: 'm' } }, status: 200 }, control), 'missing', 'the pre-2.4.0 record');
   assert.equal(classifyItemRead({ json: { code: 'mount_stale' }, status: 503 }, control), 'stale');
   assert.equal(classifyItemRead({ json: { code: 'mount_unavailable' }, status: 503 }, control), 'unavailable');
   assert.equal(classifyItemRead({ json: { code: 'no_quorum' }, status: 503 }, control), 'error5xx', 'only the mount codes are tolerated');
   assert.equal(classifyItemRead({ json: {}, status: 500 }, control), 'error5xx');
   assert.equal(classifyItemRead({ json: null, status: 0 }, control), 'transport');
   assert.equal(classifyItemRead({ json: {}, status: 404 }, control), 'missing');
-  assert.equal(classifyItemRead({ json: { properties: { message: 'other' } }, status: 200 }, control), 'missing');
+  assert.equal(classifyItemRead({ json: { properties: { 'oak:message': 'other' } }, status: 200 }, control), 'missing');
   assert.equal(classifyItemRead({ json: {}, status: 403 }, control), 'other');
-  const binary = { blobId: 'x#1', kind: 'binary' };
-  assert.equal(classifyItemRead({ json: { properties: { 'jcr:blobId': 'x#1' } }, status: 200 }, binary), 'content');
+  const binary = { blobId: 'x#1', kind: 'binary', storagePath: '/r/content/file/file-1-ab' };
+  assert.equal(readPathOf(binary), '/r/content/file/file-1-ab/file/jcr:content', 'a binary is read at its bytes');
+  assert.equal(readPathOf({ ...control, storagePath: '/r/content/page/page-1-ab' }), '/r/content/page/page-1-ab', 'a message at its record');
+  assert.equal(classifyItemRead({ json: { properties: { 'jcr:data': '[Binary: 1 bytes, id=x#1]' } }, status: 200 }, binary), 'content');
+  assert.equal(classifyItemRead({ json: { properties: { 'jcr:data': '[Binary: 1 bytes, id=y#1]' } }, status: 200 }, binary), 'missing');
+  assert.equal(classifyItemRead({ json: { properties: { 'jcr:blobId': 'x#1' } }, status: 200 }, binary), 'missing', 'the pre-2.4.0 record');
   assert.equal(classifyItemRead({ json: { properties: {} }, status: 200 }, binary), 'missing');
 
   const doomed = { deleteCommittedAt: 2_000, deleteSubmittedAt: 1_000, kind: 'message', message: 'm' };

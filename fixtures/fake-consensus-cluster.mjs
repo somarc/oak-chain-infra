@@ -10,10 +10,32 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { compareExports, EXPORT_FORMAT } from '../src/harness/exporter.mjs';
+import { collectionOf, FILE_CONTENT } from '../src/record.mjs';
 
 export const BASE_PORT = 18990;
 export const PORTS = [BASE_PORT, BASE_PORT + 2, BASE_PORT + 4];
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+// A write as a genesis 2.4.0 validator stores it (jackrabbit-oak RecordContract), keyed by node path: the record, and
+// any bytes in its file child's jcr:content. The other test fakes reuse it.
+export function recordNodes(storagePath, { appliedAt, blobId = null, fields, file = null, mimeType = null, proposalId, wallet }) {
+  const at = new Date(appliedAt).toISOString();
+  const nodes = {
+    [storagePath]: {
+      contentType: fields.contentType, 'jcr:created': at, 'jcr:createdBy': wallet, 'jcr:lastModified': at, 'jcr:lastModifiedBy': wallet,
+      'oak:message': fields.message, 'oak:organization': fields.organization, 'oak:proposalId': proposalId, 'oak:signature': fields.signature,
+    },
+  };
+  if (file) {
+    nodes[`${storagePath}/file`] = { 'jcr:created': at, 'jcr:primaryType': 'nt:file' };
+    nodes[`${storagePath}/${FILE_CONTENT}`] = {
+      'jcr:data': `[Binary: ${file.length} bytes, id=${blobId ?? `0x${file.toString('hex')}`}]`, 'jcr:lastModified': at,
+      'jcr:mimeType': fields.mimeType || mimeType || 'application/octet-stream',
+      'jcr:primaryType': 'oak:Resource',
+    };
+  }
+  return nodes;
+}
 
 export function json(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', ...headers }, status });
@@ -79,7 +101,7 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
   const applyEntry = (member, entry, { skipDeletes = false } = {}) => {
     if (member.applied.has(entry.id)) return;
     if (entry.kind === 'delete' && skipDeletes) return;
-    if (entry.kind === 'write') member.store.set(entry.path, entry.props);
+    if (entry.kind === 'write') for (const [nodePath, props] of Object.entries(entry.nodes)) member.store.set(nodePath, props);
     else for (const key of [...member.store.keys()]) if (key === entry.path || key.startsWith(`${entry.path}/`)) member.store.delete(key);
     member.applied.set(entry.id, { appliedAt: entry.appliedAt, kind: entry.kind, path: entry.path });
     setTimeout(() => vote(entry, member), k.voteDelayMs);
@@ -129,7 +151,7 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
       if (k.loseCommittedOnCrash && log.length) {
         const lost = log.pop();
         for (const other of members) {
-          if (other.applied.delete(lost.id) && lost.kind === 'write') other.store.delete(lost.path);
+          if (other.applied.delete(lost.id) && lost.kind === 'write') for (const nodePath of Object.keys(lost.nodes)) other.store.delete(nodePath);
           other.logIdx = Math.min(other.logIdx, log.length);
         }
       }
@@ -227,14 +249,8 @@ export function consensusCluster(root, knobs = {}, { ports = PORTS } = {}) {
         Object.assign(entry, { kind: 'delete', path: fields.contentPath });
       } else {
         const name = `${fields.contentType}-${Date.now()}${counter}-${proposalId.slice(2, 10)}`;
-        const storagePath = `/oak-chain/${wallet.slice(2, 4)}/${wallet.slice(4, 6)}/${wallet.slice(6, 8)}/${wallet}/${fields.organization}/content/${name}`;
-        Object.assign(entry, {
-          kind: 'write', path: storagePath,
-          props: {
-            contentType: fields.contentType, message: fields.message, 'oak:proposalId': proposalId, organization: fields.organization, wallet,
-            ...(file ? { 'jcr:blobId': `0x${file.toString('hex')}` } : {}),
-          },
-        });
+        const storagePath = `/oak-chain/${wallet.slice(2, 4)}/${wallet.slice(4, 6)}/${wallet.slice(6, 8)}/${wallet}/${fields.organization}/content/${collectionOf(fields.contentType)}/${name}`;
+        Object.assign(entry, { kind: 'write', nodes: recordNodes(storagePath, { appliedAt: entry.appliedAt, fields, file, proposalId, wallet }), path: storagePath });
       }
       queue.set(proposalId, entry);
       pendingLocal.push(entry);

@@ -51,37 +51,50 @@ binary_check_blob_store() {
     binary_ok "Blob store active (${BINARY_BLOB_STORE_TYPE})"
 }
 
-# binary_check_oak_node VALIDATOR_URL STORAGE_PATH: the committed node holds jcr:data as an Oak
-# binary with a jcr:blobId. Sets BINARY_BLOB_ID.
+# binary_check_oak_node VALIDATOR_URL STORAGE_PATH: the committed record (genesis 2.4.0) keeps its
+# bytes in its `file` child (nt:file), whose jcr:content holds jcr:data as an Oak binary that names
+# its blob id ("[Binary: <n> bytes, id=<blob id>]"); the record itself holds no jcr:data.
+# Sets BINARY_BLOB_ID.
 binary_check_oak_node() {
-    local url="$1" storage_path="$2" node descriptor mode
+    local url="$1" storage_path="$2" record content descriptor mime
     BINARY_BLOB_ID=""
     if [ -z "$storage_path" ]; then
         binary_err "Missing storagePath in proposal response"
         return 1
     fi
-    node="$(oak_vcurl -s --max-time 60 "$url/api/explore?path=$(binary_uri_encode "$storage_path")")"
-    if ! printf '%s' "$node" | jq -e '.properties."jcr:data"' >/dev/null 2>&1; then
-        binary_err "Node not found in Oak: $storage_path"
-        binary_info "Response: $node"
+    record="$(oak_vcurl -s --max-time 60 "$url/api/explore?path=$(binary_uri_encode "$storage_path")")"
+    if ! printf '%s' "$record" | jq -e '.properties.contentType' >/dev/null 2>&1; then
+        binary_err "Record not found in Oak: $storage_path"
+        binary_info "Response: $record"
         return 1
     fi
-    descriptor="$(printf '%s' "$node" | jq -r '.properties."jcr:data" // empty')"
-    BINARY_BLOB_ID="$(printf '%s' "$node" | jq -r '.properties."jcr:blobId" // empty')"
-    mode="$(printf '%s' "$node" | jq -r '.properties."oak:binaryStorageMode" // empty')"
-    binary_ok "Node exists in Oak"
+    binary_ok "Record exists in Oak"
     binary_info "Path: $storage_path"
+    if ! printf '%s' "$record" | jq -e '(.children // []) | index("file") != null' >/dev/null 2>&1; then
+        binary_err "Record has no file child (nt:file) holding its bytes"
+        return 1
+    fi
+    if printf '%s' "$record" | jq -e '.properties | has("jcr:data")' >/dev/null 2>&1; then
+        binary_err "Record holds jcr:data itself; genesis 2.4.0 keeps the bytes in file/jcr:content"
+        return 1
+    fi
+    content="$(oak_vcurl -s --max-time 60 "$url/api/explore?path=$(binary_uri_encode "$storage_path/file/jcr:content")")"
+    descriptor="$(printf '%s' "$content" | jq -r '.properties."jcr:data" // empty' 2>/dev/null || true)"
+    mime="$(printf '%s' "$content" | jq -r '.properties."jcr:mimeType" // empty' 2>/dev/null || true)"
     case "$descriptor" in
-        "[Binary:"*) binary_ok "jcr:data stored as Oak binary"; binary_info "$descriptor" ;;
-        *) binary_err "jcr:data is not stored as a binary: $descriptor"; return 1 ;;
+        "[Binary:"*) binary_ok "file/jcr:content/jcr:data stored as Oak binary"; binary_info "$descriptor" ;;
+        *) binary_err "file/jcr:content/jcr:data is not stored as a binary: ${descriptor:-$content}"; return 1 ;;
+    esac
+    case "$descriptor" in
+        *", id="*"]") BINARY_BLOB_ID="${descriptor##*, id=}"; BINARY_BLOB_ID="${BINARY_BLOB_ID%]}" ;;
     esac
     if [ -z "$BINARY_BLOB_ID" ]; then
-        binary_err "Missing jcr:blobId"
+        binary_err "file/jcr:content/jcr:data names no blob id"
         return 1
     fi
-    binary_ok "Found jcr:blobId"
+    binary_ok "Found the blob id"
     binary_info "Blob ID: $BINARY_BLOB_ID"
-    [ -z "$mode" ] || binary_info "oak:binaryStorageMode: $mode"
+    [ -z "$mime" ] || binary_info "jcr:mimeType: $mime"
 }
 
 # binary_read_back VALIDATOR_URL BLOB_ID ORIGINAL_FILE: fetch the bytes through a signed URL from
@@ -93,7 +106,7 @@ binary_read_back() {
     out="$(mktemp "${TMPDIR:-/tmp}/oak-binary-readback.XXXXXX")"
     expected="$(binary_sha256 "$original")"
     signed=""
-    # jcr:blobId is "<sha-256>#<length>"; try it as recorded, then without the length.
+    # The blob id is "<sha-256>#<length>"; try it as recorded, then without the length.
     for id in "$blob_id" "${blob_id%%#*}"; do
         body="$(oak_vcurl -s --max-time 60 -w '\n%{http_code}' "$url/v1/binary/download-url/$(binary_uri_encode "$id")?ttl=300")"
         code="$(printf '%s' "$body" | tail -n 1)"

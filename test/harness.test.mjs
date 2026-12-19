@@ -10,7 +10,7 @@ import { recoverSigner } from '../src/tx.mjs';
 import { createRun, STATUS, summarize } from '../src/harness/evidence.mjs';
 import { createHttp, normalizeNodeUrl } from '../src/harness/http.mjs';
 import { formatSummary, listCampaigns, listSuites, loadCampaign, loadSuite, runCampaign } from '../src/harness/index.mjs';
-import { compareAcrossNodes, compareExpected } from '../src/harness/oracle.mjs';
+import { compareAcrossNodes, compareExpected, VOLATILE_PROPERTIES } from '../src/harness/oracle.mjs';
 import { authorizeRiskClass } from '../src/harness/target.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,8 +20,9 @@ function json(body, status = 200, headers = {}) {
 }
 
 // In-memory 3-validator cluster. Follower writes redirect (307) to the leader; the leader
-// "commits" immediately; every node stores what `store(form)` returns. `deleteAs: 'write'`
-// mimics a packed DELETE routed through applyWrite: the node stays, its message is rewritten.
+// "commits" immediately; every node stores what `store(form)` returns, plus its log time (`timestamps`)
+// as jcr:created and jcr:lastModified. `deleteAs: 'write'` mimics a packed DELETE routed through
+// applyWrite: the node stays, its oak:message is rewritten.
 function fakeCluster({ deleteAs = 'remove', leaderPort = 8094, store = (form) => Object.fromEntries(form), timestamps = () => 1 } = {}) {
   const ports = [8090, 8092, 8094];
   const content = new Map();
@@ -45,7 +46,7 @@ function fakeCluster({ deleteAs = 'remove', leaderPort = 8094, store = (form) =>
       if (!isRegistered(port, form)) return json({ error: 'Wallet not registered' }, 403);
       const proposalId = form.get('proposalId');
       pages += 1;
-      const storagePath = `/oak-chain/test/${form.get('organization')}/content/page-${pages}`;
+      const storagePath = `/oak-chain/test/${form.get('organization')}/content/page/page-${pages}`;
       const stored = store(form);
       content.set(storagePath, stored);
       operations.set(proposalId, { durabilityState: 'ACKED', sourceState: 'PROCESSED', state: 'COMMITTED' });
@@ -61,7 +62,7 @@ function fakeCluster({ deleteAs = 'remove', leaderPort = 8094, store = (form) =>
       const form = new URLSearchParams(String(init.body));
       if (!isRegistered(port, form)) return json({ error: 'Wallet not registered' }, 403);
       const contentPath = form.get('contentPath');
-      if (deleteAs === 'write') content.set(contentPath, { ...content.get(contentPath), message: '' });
+      if (deleteAs === 'write') content.set(contentPath, { ...content.get(contentPath), 'oak:message': '' });
       else content.delete(contentPath);
       operations.set(form.get('proposalId'), { durabilityState: 'ACKED', sourceState: 'PROCESSED', state: 'COMMITTED' });
       return json({ contentPath, operationId: form.get('proposalId'), proposalId: form.get('proposalId'), type: 'DELETE' }, 202);
@@ -74,20 +75,25 @@ function fakeCluster({ deleteAs = 'remove', leaderPort = 8094, store = (form) =>
     if (target.pathname === '/api/explore') {
       const stored = content.get(target.searchParams.get('path'));
       if (!stored) return json({ error: 'Node not found' }, 404);
-      return json({ children: [], path: target.searchParams.get('path'), properties: { ...stored, timestamp: String(timestamps(port)) } });
+      const at = new Date(timestamps(port)).toISOString();
+      return json({ children: [], path: target.searchParams.get('path'), properties: { ...stored, 'jcr:created': at, 'jcr:lastModified': at } });
     }
     return json({ error: 'not found' }, 404);
   };
   return { content, fetchImpl, seen };
 }
 
+// The record a genesis 2.4.0 validator stores for the form (jackrabbit-oak RecordContract), without its log time.
 function storeProperties(form) {
+  const signer = form.get('walletAddress').toLowerCase();
   return {
     contentType: form.get('contentType'),
-    message: form.get('message'),
+    'jcr:createdBy': signer,
+    'jcr:lastModifiedBy': signer,
+    'oak:message': form.get('message'),
+    'oak:organization': form.get('organization'),
     'oak:proposalId': form.get('proposalId'),
-    organization: form.get('organization'),
-    wallet: form.get('walletAddress').toLowerCase(),
+    'oak:signature': form.get('signature'),
   };
 }
 
@@ -106,16 +112,17 @@ test('operation outcomes map ops.v1 states to charter outcomes', () => {
 
 test('oracles separate strict equality, volatile properties and submitted-value fidelity', () => {
   const reads = [
-    { id: 0, properties: { message: 'a', timestamp: '1' }, status: 200 },
-    { id: 1, properties: { message: 'a', timestamp: '2' }, status: 200 },
-    { id: 2, properties: { message: 'a', timestamp: '1' }, status: 200 },
+    { id: 0, properties: { 'jcr:created': '1970-01-01T00:00:00.001Z', 'oak:message': 'a' }, status: 200 },
+    { id: 1, properties: { 'jcr:created': '1970-01-01T00:00:00.002Z', 'oak:message': 'a' }, status: 200 },
+    { id: 2, properties: { 'jcr:created': '1970-01-01T00:00:00.001Z', 'oak:message': 'a' }, status: 200 },
   ];
+  assert.deepEqual(VOLATILE_PROPERTIES, ['jcr:created', 'jcr:lastModified', 'file/jcr:content/jcr:lastModified'], 'the log time since genesis 2.4.0');
   const strict = compareAcrossNodes(reads);
   assert.equal(strict.equal, false);
-  assert.deepEqual(strict.differing.map((entry) => entry.name), ['timestamp']);
-  assert.equal(compareAcrossNodes(reads, { ignore: ['timestamp'] }).equal, true);
-  assert.equal(compareExpected(reads, { message: 'a' }).equal, true);
-  const missing = compareExpected([...reads.slice(0, 2), { id: 2, properties: null, status: 404 }], { message: 'a' });
+  assert.deepEqual(strict.differing.map((entry) => entry.name), ['jcr:created']);
+  assert.equal(compareAcrossNodes(reads, { ignore: VOLATILE_PROPERTIES }).equal, true);
+  assert.equal(compareExpected(reads, { 'oak:message': 'a' }).equal, true);
+  const missing = compareExpected([...reads.slice(0, 2), { id: 2, properties: null, status: 404 }], { 'oak:message': 'a' });
   assert.equal(missing.equal, false);
   assert.equal(missing.mismatches[0].observed, 'http 404');
 });
@@ -237,8 +244,8 @@ test('F1-01 passes end to end against a faithful, deterministic cluster', async 
 test('F1-01 fails on server-side truncation and on per-node apply timestamps', async () => {
   const truncating = (form) => {
     const stored = storeProperties(form);
-    const message = stored.message;
-    stored.message = message.includes('"') ? message.slice(0, message.indexOf('"') + 2) : message;
+    const message = stored['oak:message'];
+    stored['oak:message'] = message.includes('"') ? message.slice(0, message.indexOf('"') + 2) : message;
     return stored;
   };
   const { result, tsv } = await runOneWrite(fakeCluster({ store: truncating, timestamps: (port) => port }));

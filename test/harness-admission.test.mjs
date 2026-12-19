@@ -16,6 +16,7 @@ import { STATUS } from '../src/harness/evidence.mjs';
 import { compareExports, EXPORT_FORMAT } from '../src/harness/exporter.mjs';
 import { formatSummary, listCampaigns, runCampaign } from '../src/harness/index.mjs';
 import { envelopeNodeName, verifyEnvelopeForm } from '../src/tx.mjs';
+import { recordNodes } from '../fixtures/fake-consensus-cluster.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_PORT = 18490;
@@ -94,10 +95,8 @@ function envelopeCluster({ policy = 'required', trustClientProposalId = false } 
           return json({ contentPath: fields.contentPath, operationId: proposalId, proposalId, type: 'DELETE' }, 202);
         }
         const name = fields.createdAt ? envelopeNodeName({ contentType: fields.contentType, createdAt: fields.createdAt, proposalId }) : `page-${Date.now()}-${proposalId.slice(2, 10)}`;
-        const storagePath = `/oak-chain/test/${fields.organization}/content/${name}`;
-        content.set(storagePath, {
-          contentType: fields.contentType, message: fields.message, 'oak:proposalId': proposalId, organization: fields.organization, wallet: fields.walletAddress.toLowerCase(),
-        });
+        const storagePath = `/oak-chain/test/${fields.organization}/content/${fields.contentType}/${name}`;
+        content.set(storagePath, recordNodes(storagePath, { appliedAt: Date.now(), fields, proposalId, wallet: fields.walletAddress.toLowerCase() })[storagePath]);
         return json({ operationId: proposalId, proposalId, storagePath }, 202);
       }
       case '/api/explore': {
@@ -163,7 +162,7 @@ test('harness writes are signed as envelopes with the cluster\'s domain when ask
   assert.equal(writes.length, 2);
   assert.ok(writes.every((row) => row.signing === 'envelope-v1' && row.httpStatus === 202 && row.operationId === row.proposalId));
   assert.ok(cluster.seen.includes(`GET ${PORTS[2]}/v1/blockchain/config`), 'the domain comes from the cluster');
-  assert.ok([...cluster.content.keys()].every((storagePath) => /\/content\/page-\d+-[0-9a-f]{8}$/.test(storagePath)));
+  assert.ok([...cluster.content.keys()].every((storagePath) => /\/content\/page\/page-\d+-[0-9a-f]{8}$/.test(storagePath)));
 
   const legacy = await run(envelopeCluster(), 'f1-one-write');
   assert.equal(legacy.manifest.signing, SIGNING.LEGACY);

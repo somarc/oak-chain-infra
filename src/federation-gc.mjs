@@ -30,6 +30,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 import { compareAcrossNodes, compareExpected, readEverywhere, waitAbsentEverywhere } from './harness/oracle.mjs';
+import { blobIdOf, FILE_DATA, fileContentPath, RECORD } from './record.mjs';
 import { Abort, STATUS, configFromEnv, createFederationSession, namespaceRoot } from './federation-session.mjs';
 import { buildDelete, buildWrite } from './tx.mjs';
 
@@ -197,7 +198,10 @@ const mountCode = (response) => (response.status === 503 && MOUNT_503.has(respon
 // One A read of an item through the mount. Control and not-yet-deleted items: `content` or a mount 503
 // (`stale` / `unavailable`); deleted items may also be absent (`deleted`) or still present (`content`,
 // `lingering` once `lingerMs` after the delete committed). Anything else is a violation: `missing`
-// (absent or wrong while it must be there), `error5xx`, `transport`, `other`.
+// (absent or wrong while it must be there), `error5xx`, `transport`, `other`. A message item is read at its
+// record (oak:message); a binary item at its bytes, file/jcr:content (the blob id of jcr:data): readPathOf.
+export const readPathOf = (item) => (item.kind === 'binary' ? fileContentPath(item.storagePath) : item.storagePath);
+
 export function classifyItemRead(response, item, { at, lingerMs = GC_DEFAULTS.lingerMs } = {}) {
   const code = mountCode(response);
   if (code) return code === 'mount_stale' ? 'stale' : 'unavailable';
@@ -208,7 +212,7 @@ export function classifyItemRead(response, item, { at, lingerMs = GC_DEFAULTS.li
   if (response.status === 404) return deleting ? 'deleted' : 'missing';
   if (response.status !== 200) return 'other';
   const props = response.json?.properties ?? {};
-  const matches = item.kind === 'binary' ? props['jcr:blobId'] === item.blobId : props.message === item.message;
+  const matches = item.kind === 'binary' ? blobIdOf(props['jcr:data']) === item.blobId : props[RECORD.message] === item.message;
   if (!matches) return 'missing';
   if (deleting && item.deleteCommittedAt && when - item.deleteCommittedAt > lingerMs) return 'lingering';
   return 'content';
@@ -360,7 +364,7 @@ export async function runFederationGc(config, deps = {}) {
     const controlMessages = facts.items.filter((item) => item.role === 'control' && item.kind === 'message').map((item) => item.message);
     for (const member of A.members) {
       for (const item of readerItems()) {
-        const response = await call(`reader ${tag(member)} ${item.id}`, 'GET', explore(member, item.storagePath), { tolerate: true });
+        const response = await call(`reader ${tag(member)} ${item.id}`, 'GET', explore(member, readPathOf(item)), { tolerate: true });
         // Judged at completion: a 404 that arrives before the item's delete was submitted is a violation.
         const at = now();
         note5xx('reader', response, { mount: true });
@@ -516,18 +520,19 @@ export async function runFederationGc(config, deps = {}) {
     if (!onB.ok) throw new Abort('writes did not reach every B member');
 
     for (const item of items.filter((x) => x.kind === 'binary')) {
-      const node = await call(`G1 binary node ${item.id}`, 'GET', explore(B.members[0], item.storagePath));
+      const node = await call(`G1 binary node ${item.id}`, 'GET', explore(B.members[0], readPathOf(item)));
       const props = node.json?.properties ?? {};
-      item.blobId = props['jcr:blobId'] ?? null;
-      item.storageMode = props['oak:binaryStorageMode'] ?? null;
+      item.data = props['jcr:data'] ?? null;
+      item.blobId = blobIdOf(item.data);
+      item.mimeType = props['jcr:mimeType'] ?? null;
       const index = binaryIndexPath(item.blobId);
       item.identifier = index?.identifier ?? null;
       item.indexPath = index?.path ?? null;
     }
     const binaries = items.filter((x) => x.kind === 'binary');
     assert('binaries-stored', {
-      expected: 'every binary node has a <sha-256>[#length] jcr:blobId (validator-hosted upload, cloud blob store)',
-      observed: binaries.map((b) => ({ blobId: b.blobId, id: b.id, mode: b.storageMode })), ok: binaries.every((b) => b.indexPath),
+      expected: 'every binary record\'s file/jcr:content holds jcr:data with a <sha-256>[#length] blob id (validator-hosted upload, cloud blob store)',
+      observed: binaries.map((b) => ({ blobId: b.blobId, id: b.id, mimeType: b.mimeType })), ok: binaries.every((b) => b.indexPath),
     });
     assert('blob-id-is-content-sha256', { expected: 'blob identifier = sha256 of the uploaded bytes', kind: 'diagnostic', note: 'differs when the blob store encrypts content', observed: binaries.map((b) => `${b.id}:${b.identifier === b.sha256}`), ok: binaries.every((b) => b.identifier === b.sha256) });
     if (!binaries.every((b) => b.indexPath)) throw new Abort('binaries are not stored in the blob store with a sha-256 blob id; binary GC cannot be observed');
@@ -543,7 +548,7 @@ export async function runFederationGc(config, deps = {}) {
     const onA = await waitFor('every item readable on A through the mount', async () => {
       const pending = [];
       for (const item of items) {
-        const reads = await readEverywhere(httpA, targetOf(A), item.storagePath);
+        const reads = await readEverywhere(httpA, targetOf(A), readPathOf(item));
         const bad = reads.filter((read) => classifyItemRead({ json: { properties: read.properties }, status: read.status }, item) !== 'content');
         if (bad.length) pending.push({ id: item.id, statuses: reads.map((read) => read.status) });
       }
@@ -685,7 +690,7 @@ export async function runFederationGc(config, deps = {}) {
     assert('a-doomed-not-lingering', { expected: `no deleted item still read on A ${go.lingerMs} ms after its delete committed`, kind: 'diagnostic', observed: judged.doomed.lingering, ok: judged.doomed.lingering === 0 });
 
     const control = items.filter((item) => item.role === 'control');
-    const expectedProps = (item) => (item.kind === 'binary' ? { 'jcr:blobId': item.blobId } : { message: item.message });
+    const expectedProps = (item) => (item.kind === 'binary' ? { [FILE_DATA]: item.data } : { [RECORD.message]: item.message });
     const converge = async (label, cluster, { mount = false } = {}) => {
       const http = httpVia(`G4 ${label}`, { mount });
       const result = await waitFor(`${label} converged`, async () => {
