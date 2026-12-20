@@ -12,6 +12,10 @@ LOAD_OBSERVER_SCRIPT="$MOCK_VALIDATORS_DIR/monitoring/load-bottleneck-observer.s
 source "$MOCK_VALIDATORS_DIR/lifecycle/lib/blob-storage.sh"
 # shellcheck source=../../../mock/validators/lifecycle/lib/validator-auth.sh
 source "$MOCK_VALIDATORS_DIR/lifecycle/lib/validator-auth.sh"
+# shellcheck source=../../../mock/validators/lifecycle/lib/java-runtime.sh
+source "$MOCK_VALIDATORS_DIR/lifecycle/lib/java-runtime.sh"
+# shellcheck source=../../../mock/validators/lifecycle/lib/ingress-auth.sh
+source "$MOCK_VALIDATORS_DIR/lifecycle/lib/ingress-auth.sh"
 export LIFECYCLE_DIR="$SCRIPT_DIR"
 PID_DIR="${PID_DIR:-$HOME/oak-chain/pids}"
 LOG_DIR="${LOG_DIR:-$HOME/oak-chain/logs}"
@@ -90,6 +94,9 @@ Environment:
   OAK_CONSENSUS_MAX_PENDING_MESSAGES    Backpressure pending cap
   OAK_CONSENSUS_BACKPRESSURE_TIMEOUT_MS Backpressure timeout ms
   MODE_CONFIG_FILE                      Sepolia mode env file (default: $MODE_CONFIG_FILE)
+  OAK_CONSENSUS_INGRESS_AUTH            ml-dsa-65 (default and required): Aeron ingress admits only members proving
+                                        their ML-DSA-65 identity; missing identities and \$HOME/oak-chain/pq-trusted-keys.txt
+                                        are created from the jar.
   AERON_RAMDISK_ROOT                    Optional ramdisk root for derived Aeron dirs (example: /Volumes/OakAeron)
 EOF
 }
@@ -210,6 +217,13 @@ fi
 if ! validate_sepolia_config; then
   exit 1
 fi
+
+# Aeron ingress authentication (oak-segment-consensus IngressAuth): Sepolia validators refuse to start without
+# ml-dsa-65. Each member's identity is in its store; every member trusts $HOME/oak-chain/pq-trusted-keys.txt.
+case "${OAK_CONSENSUS_INGRESS_AUTH:=ml-dsa-65}" in
+  ml-dsa-65) export OAK_CONSENSUS_INGRESS_AUTH ;;
+  *) echo "❌ Sepolia validators need OAK_CONSENSUS_INGRESS_AUTH=ml-dsa-65, not $OAK_CONSENSUS_INGRESS_AUTH"; exit 1 ;;
+esac
 
 # Blob storage, before anything is stopped or launched. Without OAK_BLOB_BACKEND the validators on
 # this host share $HOME/oak-chain/blobs. The validators inherit the OAK_BLOB_* / AWS_* environment;
@@ -485,6 +499,10 @@ if [ "$BUILD_ON_START" = "true" ]; then
 fi
 
 ensure_cluster_wallet
+if ! oak_ingress_keys_ensure "$HOME/oak-chain" \
+    "${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar}" "${NODES[@]}"; then
+  exit 1
+fi
 echo "• Sepolia mode: rpc=$OAK_BLOCKCHAIN_RPC_URL"
 echo "• Sepolia mode: contract=$OAK_BLOCKCHAIN_CONTRACT_ADDRESS"
 

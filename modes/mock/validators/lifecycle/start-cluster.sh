@@ -125,8 +125,9 @@ Environment:
   OAK_MIXED_MEMBER, OAK_MIXED_MEMBER_MODE, OAK_MIXED_MEMBER_RPC_URL, OAK_MIXED_MEMBER_CONTRACT_ADDRESS
                                         One member in another payment mode (with --fresh, loopback RPC only;
                                         campaign q4-mixed-payment-mode). Recorded for member restarts.
-  OAK_CONSENSUS_INGRESS_AUTH            off (default) or ml-dsa-65: Aeron ingress admits only members proving their ML-DSA-65
+  OAK_CONSENSUS_INGRESS_AUTH            off or ml-dsa-65: Aeron ingress admits only members proving their ML-DSA-65
                                         identity; missing identities and the trusted keys file are created from the jar.
+                                        Default off; ml-dsa-65, and required, when a member runs local or sepolia.
   OAK_SHARDING_LOCAL_PREFIXES / OAK_SHARDING_REMOTE_ROUTES   Wallet prefixes this cluster owns (turns sharding on) and
                                         the routes to the others (the multi-cluster config packs set them)
   OAK_SHARDING_REMOTE_TOKEN=validator   Remote shard mounts send the shared validator token (needs sharding remote.token)
@@ -289,10 +290,21 @@ fi
 
 # Aeron ingress authentication (oak-segment-consensus IngressAuth): off, or ml-dsa-65 with each member's
 # identity in its store and every member trusting $CLUSTER_RUNTIME_ROOT/pq-trusted-keys.txt.
+# A chain-backed validator (local, sepolia) refuses to start without ml-dsa-65, and every member needs the same
+# mode and keys, so a cluster with one such member (its own mode or OAK_MIXED_MEMBER_MODE) defaults to ml-dsa-65.
+chain_mode=""
+for mode in "$OAK_BLOCKCHAIN_MODE" "${OAK_MIXED_MEMBER:+${OAK_MIXED_MEMBER_MODE:-}}"; do
+  case "$mode" in "" | mock) ;; *) chain_mode="$mode" ;; esac
+done
+[ -z "$chain_mode" ] || : "${OAK_CONSENSUS_INGRESS_AUTH:=ml-dsa-65}"
 case "${OAK_CONSENSUS_INGRESS_AUTH:=off}" in
   off | ml-dsa-65) export OAK_CONSENSUS_INGRESS_AUTH ;;
   *) echo "❌ OAK_CONSENSUS_INGRESS_AUTH must be off or ml-dsa-65, not $OAK_CONSENSUS_INGRESS_AUTH"; exit 1 ;;
 esac
+if [ -n "$chain_mode" ] && [ "$OAK_CONSENSUS_INGRESS_AUTH" != "ml-dsa-65" ]; then
+  echo "❌ Payment mode $chain_mode needs OAK_CONSENSUS_INGRESS_AUTH=ml-dsa-65: its validators refuse to start with ingress off"
+  exit 1
+fi
 export OAK_CLUSTER_SIZE="$CLUSTER_SIZE"
 
 if [ "$CLUSTER_SIZE" = "5" ]; then
