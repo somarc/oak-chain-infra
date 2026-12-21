@@ -14,6 +14,8 @@ source "$MOCK_VALIDATORS_DIR/lifecycle/lib/blob-storage.sh"
 source "$MOCK_VALIDATORS_DIR/lifecycle/lib/validator-auth.sh"
 # shellcheck source=../../../mock/validators/lifecycle/lib/java-runtime.sh
 source "$MOCK_VALIDATORS_DIR/lifecycle/lib/java-runtime.sh"
+# shellcheck source=../../../mock/validators/lifecycle/lib/workspace.sh
+source "$MOCK_VALIDATORS_DIR/lifecycle/lib/workspace.sh"
 # shellcheck source=../../../mock/validators/lifecycle/lib/ingress-auth.sh
 source "$MOCK_VALIDATORS_DIR/lifecycle/lib/ingress-auth.sh"
 export LIFECYCLE_DIR="$SCRIPT_DIR"
@@ -261,7 +263,7 @@ cluster_wallet_address() {
 }
 
 generate_cluster_wallet() {
-  local jar_file="$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar"
+  local jar_file="$CONSENSUS_JAR"
   if [ ! -f "$jar_file" ]; then
     echo "❌ Cannot generate cluster wallet: missing $jar_file"
     return 1
@@ -498,9 +500,22 @@ if [ "$BUILD_ON_START" = "true" ]; then
   build_consensus_jars
 fi
 
+# The jar and environment the validators will run with (debug/run-validator-node.sh, lib/workspace.sh):
+# OAK_CONSENSUS_JAR, else the same search of the workspace (oak-segment-consensus.jar or its -standalone variant),
+# and the workspace .env.local. The cluster wallet and the ingress identities are created from them.
+WORKSPACE_ROOT="$(oak_workspace_root "$SCRIPT_DIR")"
+CONSENSUS_JAR="${OAK_CONSENSUS_JAR:-}"
+if [ -z "$CONSENSUS_JAR" ] && ! CONSENSUS_JAR="$(oak_consensus_jar_search "$WORKSPACE_ROOT" "$SCRIPT_DIR/../../.." \
+    "${OAK_VERSION:-$(oak_version "$WORKSPACE_ROOT")}")"; then
+  echo "❌ Cannot find oak-segment-consensus.jar where the validators look for it:"
+  oak_consensus_jar_candidates "$WORKSPACE_ROOT" "$SCRIPT_DIR/../../.." "${OAK_VERSION:-$(oak_version "$WORKSPACE_ROOT")}" \
+    | sed 's/^/   - /'
+  echo "   Start with --build, or set OAK_CONSENSUS_JAR."
+  exit 1
+fi
+
 ensure_cluster_wallet
-if ! oak_ingress_keys_ensure "$HOME/oak-chain" \
-    "${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar}" "${NODES[@]}"; then
+if ! oak_ingress_keys_ensure --workspace "$WORKSPACE_ROOT" "$HOME/oak-chain" "$CONSENSUS_JAR" "${NODES[@]}"; then
   exit 1
 fi
 echo "• Sepolia mode: rpc=$OAK_BLOCKCHAIN_RPC_URL"

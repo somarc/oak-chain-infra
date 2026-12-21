@@ -13,24 +13,13 @@ CONFIG_WRITER="$SCRIPT_DIR/../../../../src/validator-config.mjs"
 source "$SCRIPT_DIR/../../../mock/validators/lifecycle/lib/blob-storage.sh"
 # shellcheck source=../lifecycle/lib/validator-auth.sh
 source "$SCRIPT_DIR/../../../mock/validators/lifecycle/lib/validator-auth.sh"
+# shellcheck source=../../../mock/validators/lifecycle/lib/workspace.sh
+source "$SCRIPT_DIR/../../../mock/validators/lifecycle/lib/workspace.sh"
 
-detect_workspace_root() {
-    if [ -n "${OAK_ROOT:-}" ] && [ -d "${OAK_ROOT}/jackrabbit-oak" ]; then
-        echo "$OAK_ROOT"
-        return
-    fi
-    local cursor="$SCRIPT_DIR"
-    while [ "$cursor" != "/" ]; do
-        if [ -d "$cursor/jackrabbit-oak" ]; then
-            echo "$cursor"
-            return
-        fi
-        cursor="$(dirname "$cursor")"
-    done
-    echo ""
-}
-
-WORKSPACE_ROOT="$(detect_workspace_root)"
+# The workspace, its .env.local, the Oak version and the consensus jar search are shared with the cluster
+# launchers (mock/validators/lifecycle/lib/workspace.sh), which create keys from the jar and environment this
+# launcher runs with.
+WORKSPACE_ROOT="$(oak_workspace_root "$SCRIPT_DIR")"
 # With an OAK_CONSENSUS_JAR override the workspace is optional (it only supplies .env.local).
 if [ -z "$WORKSPACE_ROOT" ] && [ -z "${OAK_CONSENSUS_JAR:-}" ]; then
     echo "❌ ERROR: Could not locate OAK workspace root (missing jackrabbit-oak)."
@@ -51,9 +40,7 @@ fi
 # Load environment variables from .env.local if it exists (for API keys, etc.)
 if [ -n "$WORKSPACE_ROOT" ] && [ -f "$WORKSPACE_ROOT/.env.local" ]; then
     echo "🔐 Loading environment variables from .env.local"
-    set -a  # Auto-export all variables
-    source "$WORKSPACE_ROOT/.env.local"
-    set +a  # Disable auto-export
+    oak_workspace_env_load "$WORKSPACE_ROOT"
 fi
 
 if [ "${OAK_BLOCKCHAIN_MODE:-}" != "sepolia" ]; then
@@ -71,16 +58,8 @@ if [ -z "${OAK_BLOCKCHAIN_CONTRACT_ADDRESS:-}" ]; then
     exit 1
 fi
 
-# Detect Oak version from pom.xml (dynamic)
-get_oak_version() {
-    local pom_file="$WORKSPACE_ROOT/jackrabbit-oak/oak-parent/pom.xml"
-    if [ -f "$pom_file" ]; then
-        grep -m1 '<version>.*SNAPSHOT</version>' "$pom_file" | sed 's/.*<version>\(.*\)<\/version>.*/\1/' | tr -d ' '
-    else
-        echo "1.91-SNAPSHOT"
-    fi
-}
-OAK_VERSION="${OAK_VERSION:-$(get_oak_version)}"
+# Oak version from pom.xml (dynamic)
+OAK_VERSION="${OAK_VERSION:-$(oak_version "$WORKSPACE_ROOT")}"
 echo "📦 Oak version: $OAK_VERSION"
 
 sha256_of_file() {
@@ -124,26 +103,14 @@ if [ -n "${OAK_CONSENSUS_JAR:-}" ]; then
         exit 1
     fi
     echo "📦 Consensus JAR override: $JAR_FILE (sha256 $JAR_SHA256)"
-# Try standard name first (shade plugin renames to oak-segment-consensus.jar)
-elif [ -f "$WORKSPACE_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar" ]; then
-    JAR_FILE="$WORKSPACE_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar"
-# Try standalone variant with version
-elif [ -f "$WORKSPACE_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus-${OAK_VERSION}-standalone.jar" ]; then
-    JAR_FILE="$WORKSPACE_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus-${OAK_VERSION}-standalone.jar"
-elif [ -f "$SCRIPT_DIR/../../../jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar" ]; then
-    JAR_FILE="$(cd "$SCRIPT_DIR/../../.." && pwd)/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar"
-elif [ -f "$SCRIPT_DIR/../../../jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus-${OAK_VERSION}-standalone.jar" ]; then
-    JAR_FILE="$(cd "$SCRIPT_DIR/../../.." && pwd)/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus-${OAK_VERSION}-standalone.jar"
-elif [ -f "jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar" ]; then
-    JAR_FILE="$(pwd)/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar"
-elif [ -f "jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus-${OAK_VERSION}-standalone.jar" ]; then
-    JAR_FILE="$(pwd)/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus-${OAK_VERSION}-standalone.jar"
+# Else the workspace jar, oak-segment-consensus.jar or its -standalone variant (lib/workspace.sh, the search the
+# cluster launchers use too).
+elif JAR_FILE="$(oak_consensus_jar_search "$WORKSPACE_ROOT" "$SCRIPT_DIR/../../.." "$OAK_VERSION")"; then
+    :
 else
     echo "❌ ERROR: Cannot find oak-segment-consensus.jar"
     echo "   Tried:"
-    echo "     - $WORKSPACE_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar"
-    echo "     - $WORKSPACE_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus-${OAK_VERSION}-standalone.jar"
-    echo "     - $(pwd)/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar"
+    oak_consensus_jar_candidates "$WORKSPACE_ROOT" "$SCRIPT_DIR/../../.." "$OAK_VERSION" | sed 's/^/     - /'
     exit 1
 fi
 

@@ -15,8 +15,10 @@ Validator-only local operations for Oak Chain Sepolia mode.
 - Aeron ingress requires ML-DSA-65 member authentication (`OAK_CONSENSUS_INGRESS_AUTH=ml-dsa-65`, the default):
   members apply the replicated log without verifying payment again, so a Sepolia validator refuses to start with
   ingress `off`. The launcher creates each member's `<store>/pq-identity.properties` and
-  `$HOME/oak-chain/pq-trusted-keys.txt` from the jar when they are missing, and rebuilds that file on each launch
-  from the members it starts, all on this host.
+  `$HOME/oak-chain/pq-trusted-keys.txt` when they are missing, from the jar the validators run (`OAK_CONSENSUS_JAR`,
+  else the same workspace search, `-standalone` variant included) with the workspace `.env.local` loaded as they load
+  it, so a `VALIDATOR_WALLET_PASSPHRASE` kept there seals each identity. It rebuilds that file on each launch from the
+  members it starts, all on this host.
 - Excludes Sling starter, EDS startup, and SDK build orchestration.
 
 ## Key Scripts

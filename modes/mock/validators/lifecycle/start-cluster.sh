@@ -292,9 +292,10 @@ fi
 # identity in its store and every member trusting $CLUSTER_RUNTIME_ROOT/pq-trusted-keys.txt.
 # A chain-backed validator (local, sepolia) refuses to start without ml-dsa-65, and every member needs the same
 # mode and keys, so a cluster with one such member (its own mode or OAK_MIXED_MEMBER_MODE) defaults to ml-dsa-65.
+# Modes are compared as the validator reads them (oak_chain_backed_mode: case and surrounding blanks ignored).
 chain_mode=""
 for mode in "$OAK_BLOCKCHAIN_MODE" "${OAK_MIXED_MEMBER:+${OAK_MIXED_MEMBER_MODE:-}}"; do
-  case "$mode" in "" | mock) ;; *) chain_mode="$mode" ;; esac
+  if oak_chain_backed_mode "$mode"; then chain_mode="$mode"; fi
 done
 [ -z "$chain_mode" ] || : "${OAK_CONSENSUS_INGRESS_AUTH:=ml-dsa-65}"
 case "${OAK_CONSENSUS_INGRESS_AUTH:=off}" in
@@ -888,8 +889,11 @@ EOF
     "OAK_CONSENSUS_INGRESS_AUTH=$OAK_CONSENSUS_INGRESS_AUTH" \
     "LAUNCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
-if [ "$OAK_CONSENSUS_INGRESS_AUTH" = "ml-dsa-65" ] && ! oak_ingress_keys_ensure "$CLUSTER_RUNTIME_ROOT" \
-    "${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar}" "${NODES[@]}"; then
+# Identities are created with the workspace .env.local the validators load (lib/workspace.sh): a
+# VALIDATOR_WALLET_PASSPHRASE kept there seals them.
+if [ "$OAK_CONSENSUS_INGRESS_AUTH" = "ml-dsa-65" ] && ! oak_ingress_keys_ensure --workspace "$(oak_workspace_root "$SCRIPT_DIR")" \
+    "$CLUSTER_RUNTIME_ROOT" "${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar}" \
+    "${NODES[@]}"; then
   exit 1
 fi
 
