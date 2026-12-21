@@ -19,6 +19,8 @@ source "$SCRIPT_DIR/lib/detach.sh"
 source "$SCRIPT_DIR/lib/launch-record.sh"
 # shellcheck source=lib/java-runtime.sh
 source "$SCRIPT_DIR/lib/java-runtime.sh"
+# shellcheck source=lib/ingress-auth.sh
+source "$SCRIPT_DIR/lib/ingress-auth.sh"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-$SCRIPT_DIR/../debug/run-validator-node.sh}"
 CLUSTER_RUNTIME_ROOT="${CLUSTER_RUNTIME_ROOT:-$HOME/oak-chain}"
 PID_DIR="${PID_DIR:-$CLUSTER_RUNTIME_ROOT/pids}"
@@ -168,6 +170,27 @@ require_recorded_auth() {
   esac
 }
 require_recorded_auth
+
+# A chain-backed validator (local, sepolia) refuses to start unless Aeron ingress is ml-dsa-65, and every member of a
+# cluster needs the same ingress mode and keys. A chain-backed cluster launched before start-cluster.sh defaulted to
+# ml-dsa-65 recorded ingress off (or nothing): none of its members can be restarted alone. Checked before start and
+# restart only; stop, kill and status still work on such a cluster.
+require_chain_ingress_auth() {
+  [ -f "$LAUNCH_RECORD" ] || return 0
+  local mode chain_mode="" recorded
+  for mode in "${OAK_BLOCKCHAIN_MODE:-}" "${OAK_MIXED_MEMBER:+${OAK_MIXED_MEMBER_MODE:-}}"; do
+    if oak_chain_backed_mode "$mode"; then chain_mode="$mode"; fi
+  done
+  recorded="$(record_value OAK_CONSENSUS_INGRESS_AUTH || true)"
+  if [ -z "$chain_mode" ] || [ "$recorded" = "ml-dsa-65" ]; then
+    return 0
+  fi
+  echo "❌ This cluster was launched in payment mode $chain_mode with Aeron ingress ${recorded:-off} ($LAUNCH_RECORD)."
+  echo "   A $chain_mode validator refuses to start without OAK_CONSENSUS_INGRESS_AUTH=ml-dsa-65, and every member needs"
+  echo "   the same ingress mode and keys, so no member can be restarted alone. Stop the whole cluster (stop-cluster.sh)"
+  echo "   and relaunch it with start-cluster.sh, which defaults to ml-dsa-65 and creates the keys."
+  exit 1
+}
 
 CLUSTER_SIZE="${OAK_CLUSTER_SIZE:-3}"
 HTTP_BASE_PORT="${OAK_VALIDATOR_HTTP_BASE_PORT:-8090}"
@@ -392,6 +415,7 @@ action="${1:-}"
 case "$action" in
   start)
     require_member "${2:-}"
+    require_chain_ingress_auth
     start_member "$2"
     ;;
   stop)
@@ -404,6 +428,7 @@ case "$action" in
     ;;
   restart)
     require_member "${2:-}"
+    require_chain_ingress_auth
     stop_member "$2" TERM
     start_member "$2"
     ;;

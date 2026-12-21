@@ -125,8 +125,9 @@ Environment:
   OAK_MIXED_MEMBER, OAK_MIXED_MEMBER_MODE, OAK_MIXED_MEMBER_RPC_URL, OAK_MIXED_MEMBER_CONTRACT_ADDRESS
                                         One member in another payment mode (with --fresh, loopback RPC only;
                                         campaign q4-mixed-payment-mode). Recorded for member restarts.
-  OAK_CONSENSUS_INGRESS_AUTH            off (default) or ml-dsa-65: Aeron ingress admits only members proving their ML-DSA-65
+  OAK_CONSENSUS_INGRESS_AUTH            off or ml-dsa-65: Aeron ingress admits only members proving their ML-DSA-65
                                         identity; missing identities and the trusted keys file are created from the jar.
+                                        Default off; ml-dsa-65, and required, when a member runs local or sepolia.
   OAK_SHARDING_LOCAL_PREFIXES / OAK_SHARDING_REMOTE_ROUTES   Wallet prefixes this cluster owns (turns sharding on) and
                                         the routes to the others (the multi-cluster config packs set them)
   OAK_SHARDING_REMOTE_TOKEN=validator   Remote shard mounts send the shared validator token (needs sharding remote.token)
@@ -289,10 +290,22 @@ fi
 
 # Aeron ingress authentication (oak-segment-consensus IngressAuth): off, or ml-dsa-65 with each member's
 # identity in its store and every member trusting $CLUSTER_RUNTIME_ROOT/pq-trusted-keys.txt.
+# A chain-backed validator (local, sepolia) refuses to start without ml-dsa-65, and every member needs the same
+# mode and keys, so a cluster with one such member (its own mode or OAK_MIXED_MEMBER_MODE) defaults to ml-dsa-65.
+# Modes are compared as the validator reads them (oak_chain_backed_mode: case and surrounding blanks ignored).
+chain_mode=""
+for mode in "$OAK_BLOCKCHAIN_MODE" "${OAK_MIXED_MEMBER:+${OAK_MIXED_MEMBER_MODE:-}}"; do
+  if oak_chain_backed_mode "$mode"; then chain_mode="$mode"; fi
+done
+[ -z "$chain_mode" ] || : "${OAK_CONSENSUS_INGRESS_AUTH:=ml-dsa-65}"
 case "${OAK_CONSENSUS_INGRESS_AUTH:=off}" in
   off | ml-dsa-65) export OAK_CONSENSUS_INGRESS_AUTH ;;
   *) echo "❌ OAK_CONSENSUS_INGRESS_AUTH must be off or ml-dsa-65, not $OAK_CONSENSUS_INGRESS_AUTH"; exit 1 ;;
 esac
+if [ -n "$chain_mode" ] && [ "$OAK_CONSENSUS_INGRESS_AUTH" != "ml-dsa-65" ]; then
+  echo "❌ Payment mode $chain_mode needs OAK_CONSENSUS_INGRESS_AUTH=ml-dsa-65: its validators refuse to start with ingress off"
+  exit 1
+fi
 export OAK_CLUSTER_SIZE="$CLUSTER_SIZE"
 
 if [ "$CLUSTER_SIZE" = "5" ]; then
@@ -876,8 +889,11 @@ EOF
     "OAK_CONSENSUS_INGRESS_AUTH=$OAK_CONSENSUS_INGRESS_AUTH" \
     "LAUNCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
-if [ "$OAK_CONSENSUS_INGRESS_AUTH" = "ml-dsa-65" ] && ! oak_ingress_keys_ensure "$CLUSTER_RUNTIME_ROOT" \
-    "${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar}" "${NODES[@]}"; then
+# Identities are created with the workspace .env.local the validators load (lib/workspace.sh): a
+# VALIDATOR_WALLET_PASSPHRASE kept there seals them.
+if [ "$OAK_CONSENSUS_INGRESS_AUTH" = "ml-dsa-65" ] && ! oak_ingress_keys_ensure --workspace "$(oak_workspace_root "$SCRIPT_DIR")" \
+    "$CLUSTER_RUNTIME_ROOT" "${OAK_CONSENSUS_JAR:-$OAK_ROOT/jackrabbit-oak/oak-segment-consensus/target/oak-segment-consensus.jar}" \
+    "${NODES[@]}"; then
   exit 1
 fi
 
